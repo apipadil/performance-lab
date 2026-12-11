@@ -1,0 +1,7 @@
+# Phase 0 — Prototype audit
+
+- **Working:** the one-file app starts in Streamlit AppTest on Linux/Python 3.14.9; it provides athlete and combined test/unit selectors, a same-series line chart, and four download widgets. `sample.csv` has 11 explicitly fictional observations, two athletes and two test/unit pairs. Direct export calls generated PDF, DOCX, PPTX and XLSX bytes for the original sample. The original ZIP contains the app, README, requirements, sample and four demo exports. No Git repository was present.
+- **Partially working:** CSV import enforces five fields, strict date, finite values, size and uniqueness but stops at the first invalid row. Reports contain a compact single-series summary (Excel observations only); no shared filters or methodology registry. Original testing used a separate cached virtual environment.
+- **Missing:** all advanced sections, in-memory roster, editing, protocol and reliability controls, cohort analytics, production-style report assembly, and automated regression tests.
+- **Needs improvement:** surface invalid rows without silently applying partial imports; require an explicitly comparable protocol before inference or pooling; avoid accidental unit mixing; disable telemetry by default rather than relying on a CLI flag; avoid eagerly regenerating all exports every rerun.
+- **Preservation:** original archive, sample, and demo exports remain in place. A byte-verified pre-change TAR backup was made at `/workspace/hermes/backups/athlete-dashboard-original-4JQkJ6.tar.gz` before changes.

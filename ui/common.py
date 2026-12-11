@@ -1,0 +1,116 @@
+"""Shared Streamlit framing, filter state and chart defaults."""
+from dataclasses import asdict
+from pathlib import Path
+
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from core.catalog import comparable
+from core.data import Workspace, frame, select, split_series
+
+ROOT = Path(__file__).resolve().parents[1]
+COLORS = ['#397ff2', '#0b9c7a', '#db8b27', '#9764dd', '#d84a6d', '#15a2b6', '#7586a6']
+
+
+def label(key: tuple[str, str]) -> str:
+    return f'{key[0]} · {key[1]}'
+
+
+def pretty(value, decimals=2):
+    if value is None:
+        return '—'
+    return f'{value:.{decimals}f}' if value == 0 or abs(value) >= 10**(-decimals) else f'{value:.4g}'
+
+
+def table(data, **kwargs):
+    st.dataframe(data, hide_index=True, width='stretch', **kwargs)
+
+
+def records(rows):
+    table(frame(rows), column_config={'date': 'Date', 'athlete_id': 'Athlete ID', 'test': 'Test', 'value': 'Result', 'unit': 'Unit'})
+
+
+def metrics(pairs):
+    for col, (label_, value) in zip(st.columns(len(pairs)), pairs):
+        col.metric(label_, value, border=True)
+
+
+def hero(title: str, section: str, caption: str):
+    st.html(f'<div class="lab-eyebrow">PERFORMANCE LAB <span> / </span> {section}</div>')
+    st.title(title, anchor=False)
+    st.caption(caption)
+
+
+def style():
+    st.html(ROOT / 'styles' / 'lab.css')
+
+
+def page_link(path, **kwargs):
+    st.page_link(st.session_state['_navigation'][path], **kwargs)
+
+
+def bar_figure(data, **kwargs):
+    return px.bar(data, color_discrete_sequence=COLORS, **kwargs)
+
+
+def chart(fig, key, height=340):
+    fig.update_layout(height=height, margin=dict(l=15, r=18, t=22, b=20), legend_title_text='',
+                      hoverlabel=dict(namelength=-1))
+    st.plotly_chart(fig, key=key, width='stretch', config={'displaylogo': False, 'scrollZoom': False})
+
+
+def trend(rows, key, *, confirmed=False):
+    data = frame(rows)
+    data['date'] = data['date'].astype(str)
+    units = data['unit'].unique()
+    if len(units) != 1 or data['test'].nunique() != 1:
+        raise ValueError('Choose one test and unit per chart.')
+    fig = (px.line(data, x='date', y='value', color='athlete_id', markers=True, color_discrete_sequence=COLORS)
+           if confirmed else px.scatter(data, x='date', y='value', color='athlete_id', color_discrete_sequence=COLORS))
+    fig.update_xaxes(type='date', title_text='Testing date')
+    fig.update_yaxes(title_text=f'Result ({units[0]})')
+    chart(fig, key)
+
+
+def series_selection(rows, key, workspace: Workspace, *, confirmed_only=False):
+    groups = split_series(rows)
+    if confirmed_only:
+        groups = {series: values for series, values in groups.items()
+                  if comparable(workspace.catalog[series], workspace.confirmed)}
+    if not groups:
+        st.info('No matching observations. Adjust the workspace filters or add data.')
+        return None, []
+    options = sorted(groups, key=lambda k: (k[1] != workspace.preferences.default_unit, k))
+    selected = st.selectbox('Test and unit', options, format_func=label, key=key)
+    return selected, groups[selected]
+
+
+def shared_filters(w: Workspace):
+    data = list(w.rows.values())
+    with st.sidebar.expander('Workspace filters', expanded=False):
+        def options(values):
+            return sorted(set(values))
+        st.caption('Empty selections mean all. Applies to dashboards, history and report scope.')
+        athletes = st.multiselect('Filter athlete IDs', w.ids(), key='global_athletes')
+        categories = st.multiselect('Filter categories', options(w.catalog[row.series].category for row in data), key='global_categories')
+        tests = st.multiselect('Filter tests', options(row.test for row in data), key='global_tests')
+        units = st.multiselect('Filter units', options(row.unit for row in data), key='global_units')
+        dates = None
+        if data and st.checkbox('Limit by date', key='global_use_dates'):
+            start, end = min(row.date for row in data), max(row.date for row in data)
+            selection = st.date_input('Testing date range', (start, end), min_value=start, max_value=end,
+                                      format='YYYY-MM-DD', key='global_dates')
+            if len(selection) == 2:
+                dates = selection
+            else:
+                st.caption('Choose an end date to apply the date filter.')
+        filtered = select(data, athletes=athletes, dates=dates, categories=categories, tests=tests, units=units, catalog=w.catalog)
+        st.caption(f'{len(filtered):,} of {len(data):,} observations in scope')
+    return filtered
+
+
+def issue_table(result):
+    metrics((('Valid records', len(result.valid)), ('Rejected records', result.rejected), ('Review flags', result.warnings)))
+    if result.issues:
+        table(pd.DataFrame([asdict(issue) for issue in result.issues]))

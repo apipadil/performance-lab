@@ -1,0 +1,46 @@
+[browser]
+gatherUsageStats = false
+
+[server]
+address = "127.0.0.1"
+headless = true
+enableCORS = true
+enableXsrfProtection = true
+maxUploadSize = 2
+maxMessageSize = 16
+enableStaticServing = true
+fileWatcherType = "none"
+
+[client]
+showErrorDetails = "none"
+toolbarMode = "viewer"
+
+[theme]
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "0.65rem"
+buttonRadius = "0.5rem"
+
+[[theme.fontFaces]]
+family = "Inter"
+url = "app/static/Inter-latin.woff2"
+weight = "100 900"
+style = "normal"
+
+[theme.light]
+font = "Inter, sans-serif"
+primaryColor = "#1859ce"
+backgroundColor = "#f8fafd"
+secondaryBackgroundColor = "#eef3f9"
+textColor = "#10213b"
+borderColor = "#c9d5e4"
+linkColor = "#1451bd"
+
+[theme.dark]
+font = "Inter, sans-serif"
+primaryColor = "#77a8ff"
+backgroundColor = "#101722"
+secondaryBackgroundColor = "#172334"
+textColor = "#edf4fc"
+borderColor = "#374c68"
+linkColor = "#9cc1ff"

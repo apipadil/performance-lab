@@ -1,0 +1,26 @@
+[data-testid="stMainBlockContainer"] { max-width: 1440px; padding-top: 3.5rem; }
+.lab-eyebrow { font-size: .76rem; font-weight: 800; letter-spacing: .14em; line-height: 1.5; opacity: .88; }
+.lab-eyebrow span { padding: 0 .4rem; opacity: .75; }
+[data-testid="stMetricValue"] { font-size: clamp(1.1rem, 2.6vw, 2rem); font-weight: 710; }
+[data-testid="stMetric"] { min-width: 0; }
+[data-testid="stSidebarNavLink"] { font-weight: 580; }
+[data-testid="stSidebarNavLink"][aria-current="page"] { font-weight: 750; }
+[data-testid="stSidebarNavLink"]::before {
+  content: ""; display: inline-block; width: 1.02rem; height: 1.02rem; flex: 0 0 1.02rem;
+  background-color: currentColor; opacity: .85; mask: var(--nav-icon) center / contain no-repeat;
+}
+[data-testid="stSidebarNavLink"] { --nav-icon: url('/app/static/layout-dashboard.svg'); }
+[data-testid="stSidebarNavLink"][href$="/athletes"] { --nav-icon: url('/app/static/users.svg'); }
+[data-testid="stSidebarNavLink"][href$="/testing"] { --nav-icon: url('/app/static/clipboard-list.svg'); }
+[data-testid="stSidebarNavLink"][href$="/analytics"] { --nav-icon: url('/app/static/chart-no-axes-combined.svg'); }
+[data-testid="stSidebarNavLink"][href$="/team-monitoring"] { --nav-icon: url('/app/static/network.svg'); }
+[data-testid="stSidebarNavLink"][href$="/reports"] { --nav-icon: url('/app/static/files.svg'); }
+[data-testid="stSidebarNavLink"][href$="/data-management"] { --nav-icon: url('/app/static/database.svg'); }
+[data-testid="stSidebarNavLink"][href$="/settings"] { --nav-icon: url('/app/static/settings.svg'); }
+[data-testid="stSidebarNavLink"][href$="/about"] { --nav-icon: url('/app/static/info.svg'); }
+[data-testid="stAppDeployButton"] { display: none; }
+@media (max-width: 640px) {
+  [data-testid="stMainBlockContainer"] { padding: 3.3rem .85rem 1rem; }
+  [data-testid="stMetric"] { padding: .72rem; }
+}
+
