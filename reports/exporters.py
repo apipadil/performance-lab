@@ -48,35 +48,56 @@ def _pdf(report: Report, target: BytesIO):
     styles = getSampleStyleSheet()
     styles['Title'].textColor = colors.HexColor(NAVY)
     styles['Title'].alignment = TA_LEFT
+    styles['Title'].fontSize = 20
+    styles['Title'].leading = 24
     styles['Heading2'].textColor = colors.HexColor(BLUE)
-    styles['BodyText'].fontSize = 9
+    styles['Heading2'].fontSize = 11
+    styles['Heading2'].leading = 14
+    styles['BodyText'].fontSize = 8.8
     styles['BodyText'].leading = 12
+    header_style = styles['BodyText'].clone('TableHeader')
+    header_style.textColor = colors.white
+    header_style.fontName = 'Helvetica-Bold'
 
     def para(value, style='BodyText'):
-        return Paragraph(escape(text(value)), styles[style])
+        target_style = header_style if style == 'TableHeader' else styles[style]
+        return Paragraph(escape(text(value)), target_style)
 
-    def footer(canvas, doc):
-        canvas.setFillColor(colors.HexColor(NAVY))
-        canvas.setFont('Helvetica', 9)
-        canvas.drawRightString(doc.pagesize[0] - 36, 22, f'Performance report · {doc.page}')
+    def chrome(canvas, doc):
+        canvas.saveState()
+        canvas.setFillColor(colors.HexColor(BLUE))
+        canvas.rect(32, doc.pagesize[1] - 24, doc.pagesize[0] - 64, 3, stroke=0, fill=1)
+        canvas.setStrokeColor(colors.HexColor('#D5E0EE'))
+        canvas.setLineWidth(0.6)
+        canvas.line(32, 34, doc.pagesize[0] - 32, 34)
+        canvas.setFillColor(colors.HexColor('#475569'))
+        canvas.setFont('Helvetica', 8.5)
+        canvas.drawString(32, 20, report.brand[:60])
+        canvas.drawRightString(doc.pagesize[0] - 32, 20, f'Performance report · Page {doc.page}')
+        canvas.restoreState()
 
-    doc = SimpleDocTemplate(target, title=report.title, author=report.brand, leftMargin=32, rightMargin=32, topMargin=43)
-    story = [para(report.brand, 'Heading2'), para(report.title, 'Title'), *[para(line) for line in report.intro],
-             Spacer(1, 10), para(report.chart_context, 'Heading2'), Image(BytesIO(report.chart), width=500, height=195)]
+    doc = SimpleDocTemplate(target, title=report.title, author=report.brand, leftMargin=32, rightMargin=32, topMargin=40, bottomMargin=44)
+    story = [para(report.brand.upper(), 'Heading2'), para(report.title, 'Title'), *[para(line) for line in report.intro],
+             Spacer(1, 10), para(report.chart_context, 'Heading2'), Image(BytesIO(report.chart), width=525, height=205)]
     weights = ((1.25, 1.25, 2.5, 1, .85), (1.35, 2, .65, .45, .85, .9, .85, .85, .85, 2.3),
                (1.55, .65, 1.7, 2, .8, 1.05, .65, .7, 1.55), (1, 1.5, 1, 1, 1))
     for (heading, headers, rows), ratios in zip(_blocks(report), weights):
-        cells = [[para(heading, 'Heading2'), *['']*(len(headers)-1)], [para(header) for header in headers],
+        cells = [[para(heading, 'Heading2'), *['']*(len(headers)-1)], [para(header, 'TableHeader') for header in headers],
                  *[[para(val) for val in row] for row in rows]]
         table = LongTable(cells, colWidths=[doc.width * weight / sum(ratios) for weight in ratios],
                           repeatRows=2, splitInRow=1)
-        table.setStyle(TableStyle([('SPAN', (0, 0), (-1, 0)),
-                                  ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor('#dbeafe')),
-                                  ('ROWBACKGROUNDS', (0, 2), (-1, -1), (colors.white, colors.HexColor('#f5f8fc'))),
-                                  ('VALIGN', (0, 0), (-1, -1), 'TOP')]))
-        story.extend([Spacer(1, 8), table])
-    story.extend([para('Interpretation & limitations', 'Heading2'), *[para(line) for line in report.notes]])
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+        table.setStyle(TableStyle([
+            ('SPAN', (0, 0), (-1, 0)),
+            ('BACKGROUND', (0, 1), (-1, 1), colors.HexColor(NAVY)),
+            ('ROWBACKGROUNDS', (0, 2), (-1, -1), (colors.white, colors.HexColor('#F5F8FC'))),
+            ('LINEBELOW', (0, 1), (-1, -1), 0.35, colors.HexColor('#DCE5F1')),
+            ('TOPPADDING', (0, 1), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 1), (-1, -1), 5),
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ]))
+        story.extend([Spacer(1, 10), table])
+    story.extend([Spacer(1, 10), para('Interpretation & limitations', 'Heading2'), *[para(line) for line in report.notes]])
+    doc.build(story, onFirstPage=chrome, onLaterPages=chrome)
 
 
 def _docx(report: Report, target: BytesIO):
@@ -103,6 +124,8 @@ def _docx(report: Report, target: BytesIO):
 
 
 def _pptx(report: Report, target: BytesIO):
+    from pptx.enum.shapes import MSO_SHAPE
+
     deck = Presentation()
     deck.slide_width, deck.slide_height = Inches(13.33), Inches(7.5)
     deck.core_properties.title = report.title
@@ -110,33 +133,72 @@ def _pptx(report: Report, target: BytesIO):
     def slide(title: str):
         page = deck.slides.add_slide(deck.slide_layouts[6])
         page.background.fill.solid()
-        page.background.fill.fore_color.rgb = RGBColor.from_string('F5F8FC')
-        box = page.shapes.add_textbox(Inches(.65), Inches(.6), Inches(12), Inches(1.1))
+        page.background.fill.fore_color.rgb = RGBColor.from_string('F7FAFD')
+        # Keep title textbox as shapes[0] for deterministic structure
+        box = page.shapes.add_textbox(Inches(.7), Inches(.52), Inches(11.9), Inches(.95))
         p = box.text_frame.paragraphs[0]
-        p.text, p.font.size, p.font.bold, p.font.color.rgb = title, Pt(30), True, RGBColor.from_string('10213B')
-        foot = page.shapes.add_textbox(Inches(.65), Inches(7), Inches(12), Inches(.35))
-        foot.text_frame.text = (('FICTIONAL DEMO DATA | ' if report.demo else '') + report.brand)[:130]
+        p.text, p.font.size, p.font.bold, p.font.color.rgb = title, Pt(28), True, RGBColor.from_string('10213B')
+        bar = page.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(.7), Inches(.34), Inches(1.4), Inches(.06))
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = RGBColor.from_string('1556CA')
+        bar.line.fill.background()
+        foot = page.shapes.add_textbox(Inches(.7), Inches(7.0), Inches(11.9), Inches(.32))
+        fp = foot.text_frame.paragraphs[0]
+        fp.text = (('FICTIONAL DEMO DATA  |  ' if report.demo else '') + report.brand)[:130]
+        fp.font.size = Pt(10)
+        fp.font.color.rgb = RGBColor.from_string('64748B')
         return page
 
     def body(page, lines):
-        box = page.shapes.add_textbox(Inches(.75), Inches(1.65), Inches(11.8), Inches(5.2))
+        box = page.shapes.add_textbox(Inches(.75), Inches(1.65), Inches(11.8), Inches(5.1))
         box.text_frame.word_wrap = True
         for i, line in enumerate(lines):
             p = box.text_frame.add_paragraph() if i else box.text_frame.paragraphs[0]
-            p.text, p.font.size, p.space_after = line, Pt(18), Pt(13)
+            p.text, p.font.size, p.space_after = line, Pt(17), Pt(12)
+            p.font.color.rgb = RGBColor.from_string('1E293B')
 
-    body(slide(report.title), report.intro + ['Athlete IDs (excerpt): ' + ', '.join(row[0] for row in report.roster[:5])])
+    cover = slide(report.title)
+    body(cover, report.intro + ['Athlete IDs (excerpt): ' + ', '.join(row[0] for row in report.roster[:5])])
+    kpis = [
+        ('ATHLETES', str(len(report.roster))),
+        ('OBSERVATIONS', str(len(report.rows))),
+        ('SESSIONS', str(report.session_count)),
+    ]
+    for idx, (lbl, val) in enumerate(kpis):
+        card = cover.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(.75 + idx * 3.95), Inches(4.85), Inches(3.65), Inches(1.45))
+        card.fill.solid()
+        card.fill.fore_color.rgb = RGBColor.from_string('FFFFFF')
+        card.line.color.rgb = RGBColor.from_string('D5E0EE')
+        tf = card.text_frame
+        tf.word_wrap = True
+        p0 = tf.paragraphs[0]
+        p0.text, p0.font.size, p0.font.bold = lbl, Pt(11), True
+        p0.font.color.rgb = RGBColor.from_string('64748B')
+        p1 = tf.add_paragraph()
+        p1.text, p1.font.size, p1.font.bold = val, Pt(30), True
+        p1.font.color.rgb = RGBColor.from_string('10213B')
+
     page = slide('Performance chart')
-    page.shapes.add_picture(BytesIO(report.chart), Inches(.83), Inches(2.05), width=Inches(10.95))
-    chart_caption = page.shapes.add_textbox(Inches(.83), Inches(1.55), Inches(11.4), Inches(.45))
-    chart_caption.text_frame.text = report.chart_context
+    page.shapes.add_picture(BytesIO(report.chart), Inches(.75), Inches(2.05), width=Inches(11.8))
+    chart_caption = page.shapes.add_textbox(Inches(.75), Inches(1.48), Inches(11.8), Inches(.45))
+    cp = chart_caption.text_frame.paragraphs[0]
+    cp.text, cp.font.size = report.chart_context, Pt(14)
+    cp.font.color.rgb = RGBColor.from_string('334155')
+
     page = slide('Observations · excerpt')
     grid = page.shapes.add_table(min(len(report.rows), 8)+1, len(FIELDS), Inches(.75), Inches(1.65), Inches(11.8), Inches(4.7)).table
     for i, row in enumerate([FIELDS, *[item.cells() for item in report.rows[:8]]]):
         for j, value in enumerate(row):
             cell = grid.cell(i, j)
             cell.text = text(value)
-            cell.text_frame.paragraphs[0].font.size = Pt(12)
+            p = cell.text_frame.paragraphs[0]
+            p.font.size = Pt(12)
+            if i == 0:
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = RGBColor.from_string('10213B')
+                p.font.bold = True
+                p.font.color.rgb = RGBColor.from_string('FFFFFF')
+
     body(slide('Methodology · excerpt'), [f'{r[0]} ({r[1]}): {r[3][:220]} | {r[5]}' for r in report.protocols[:3]])
     body(slide('Statistics · excerpt'), [f'{r[0]} · {r[1]} ({r[2]}): n={r[3]}, mean={text(r[4])}, change={text(r[8])}. {r[9]}'
                                         for r in report.summaries[:4]])

@@ -10,8 +10,10 @@ import streamlit as st
 
 from core.catalog import Athlete, comparable
 from core.data import by_athlete, frame, split_series
-from core.statistics import (METHODOLOGY, cohen_dz, common_date_pairs, describe, iqr_fences, latest_per_athlete,
-                             longitudinal, pearson_r, percentile, reliability, z_score)
+from core.statistics import (METHODOLOGY, cohen_dz, common_date_pairs, describe, hedges_gz, iqr_fences,
+                             latest_per_athlete, longitudinal, modified_z_score, pearson_r, percentile, reliability,
+                             signal_to_noise, smallest_worthwhile_change, spearman_rho, test_retest_reliability,
+                             z_score)
 from ui.common import COLORS, bar_figure, chart, hero, label, metrics, pretty, records, series_selection, table, trend
 
 
@@ -115,23 +117,28 @@ def _longitudinal(w, rows):
     subject = st.selectbox('Athlete ID', ids)
     key, selected = series_selection([r for r in rows if r.athlete_id == subject], 'long_series', w)
     definition, confirmed = _status(w, key)
-    ratio = st.checkbox('Ratio-scale metric: show percentage change and CV', value=False, key='long_ratio',
-                        help='Use only when zero is meaningful and values are nonnegative.')
+    c_opt1, c_opt2 = st.columns(2)
+    ratio = c_opt1.checkbox('Ratio-scale metric: show percentage change and CV', value=False, key='long_ratio',
+                            help='Use only when zero is meaningful and values are nonnegative.')
+    show_ewma = c_opt2.checkbox('Overlay EWMA smoothed curve', value=False, key='long_ewma',
+                                help='Descriptive exponential smoothing (span = 4); requires a confirmed protocol and 3+ observations.')
     summary = longitudinal(selected, definition, confirmed, ratio_scale=ratio and confirmed)
     d, unit = w.preferences.decimals, key[1]
     def amount(value):
         return f'{pretty(value, d)} {unit}' if value is not None else '—'
     metrics([('Latest result', amount(summary['latest'].value)), ('Baseline', amount(summary['baseline'].value)),
              ('Personal best in scope', amount(summary['best'].value if summary['best'] else None))])
+    slope = summary.get('trend')
+    slope_label = f'{slope.slope_per_week:+.{d}f} {unit}/wk' if slope is not None else '—'
     metrics([('Change vs baseline', amount(summary['change'])), ('Change vs previous', amount(summary['previous_change'])),
-             ('Change (%)', pretty(summary['percent'], d))])
+             ('Change (%)', pretty(summary['percent'], d)), ('Linear rate', slope_label)])
     st.caption(f'Baseline: {summary["baseline"].date.isoformat()} · Latest: {summary["latest"].date.isoformat()} · {summary["interpretation"]}')
     sem, mdc = reliability(definition, confirmed)
     if sem is not None:
         st.text(f'SEM {amount(sem)} · MDC95 {amount(mdc)} · Source: {definition.reliability_source}')
     else:
         st.caption('SEM/MDC95 unavailable: supply applicable reliability evidence for a confirmed protocol in Settings.')
-    trend(selected, 'long_trend', confirmed=confirmed)
+    trend(selected, 'long_trend', confirmed=confirmed, mdc=mdc, baseline=summary['baseline'].value, show_ewma=show_ewma)
     if confirmed:
         stats = describe((row.value for row in selected), ratio_scale=ratio)
         table(pd.DataFrame([{'Observations': stats.n, 'Mean': stats.mean, 'Median': stats.median, 'SD': stats.sd,
@@ -156,7 +163,7 @@ def _compare(w, rows):
     if not athlete_ids:
         st.info('Select one or more athletes.')
         return
-    st.caption('Latest in scope per athlete (dates can differ). Peer mean, z-score and percentile exclude the focal athlete. No rankings are generated.')
+    st.caption('Latest in scope per athlete (dates can differ). Peer mean, z-score, modified z (MAD) and percentile exclude the focal athlete. No rankings are generated.')
     pooled = st.checkbox('I confirm the selected peers are a relevant comparison population.', value=w.demo)
     result = []
     for athlete in athlete_ids:
@@ -164,8 +171,18 @@ def _compare(w, rows):
         peers = [other.value for aid, other in latest.items() if aid != athlete]
         valid = pooled and len(peers) >= w.preferences.minimum_cohort
         result.append((athlete, row.date.isoformat(), row.value, row.unit, len(peers), describe(peers).mean if valid else None,
-                       z_score(row.value, peers) if valid else None, percentile(row.value, peers) if valid else None))
-    table(pd.DataFrame(result, columns=['Athlete ID', 'Date', 'Result', 'Unit', 'Peers', 'Peer mean', 'Raw z', 'Raw percentile']))
+                       z_score(row.value, peers) if valid else None,
+                       modified_z_score(row.value, peers, w.preferences.minimum_cohort) if valid else None,
+                       percentile(row.value, peers) if valid else None))
+    table(pd.DataFrame(result, columns=['Athlete ID', 'Date', 'Result', 'Unit', 'Peers', 'Peer mean', 'Raw z', 'Mod z (MAD)', 'Raw percentile']))
+    if pooled and len(latest) >= w.preferences.minimum_cohort:
+        swc = smallest_worthwhile_change(row.value for row in latest.values())
+        sem, _ = reliability(definition, confirmed)
+        snr, snr_label = signal_to_noise(swc, sem)
+        d = w.preferences.decimals
+        swc_txt = f'{pretty(swc, d)} {key[1]}' if swc is not None else '—'
+        snr_txt = f' · Signal-to-noise (SWC/SEM): {pretty(snr, d)} ({snr_label})' if snr is not None else ''
+        st.caption(f'Cohort Smallest Worthwhile Change (0.2 × SD): {swc_txt}{snr_txt}')
     if definition.reference is not None and st.checkbox('The configured reference population is applicable to these athletes.'):
         for athlete in athlete_ids:
             value = latest[athlete].value
@@ -219,6 +236,9 @@ def _associations(w, rows):
         return
     if not st.checkbox('I confirm the athletes are comparable for association analysis.', value=w.demo):
         return
+    method = st.radio('Correlation coefficient', ['Pearson r', 'Spearman ρ (rank)'], horizontal=True, key='assoc_method')
+    corr_fn = pearson_r if method.startswith('Pearson') else spearman_rho
+    corr_sym = 'r' if method.startswith('Pearson') else 'ρ'
     candidates = dict.fromkeys(combinations(keys, 2))
     labels = [label(k) for k in keys]
     matrix = pd.DataFrame(None, index=labels, columns=labels, dtype=float)
@@ -226,11 +246,11 @@ def _associations(w, rows):
     for a, b in candidates:
         pairs = common_date_pairs(groups[a], groups[b])
         candidates[a, b] = pairs
-        r = pearson_r([x.value for x, _ in pairs], [y.value for _, y in pairs]) if len(pairs) >= w.preferences.minimum_cohort else None
+        r = corr_fn([x.value for x, _ in pairs], [y.value for _, y in pairs]) if len(pairs) >= w.preferences.minimum_cohort else None
         matrix.loc[label(a), label(b)] = matrix.loc[label(b), label(a)] = r
         counts.loc[label(a), label(b)] = counts.loc[label(b), label(a)] = len(pairs)
     chart(go.Figure(data=go.Heatmap(z=matrix.values, x=labels, y=labels, customdata=counts.values, zmin=-1, zmax=1,
-                                    colorscale='RdBu', hovertemplate='%{y} × %{x}<br>r=%{z:.2f}<br>n=%{customdata:.0f}<extra></extra>')),
+                                    colorscale='RdBu', hovertemplate=f'%{{y}} × %{{x}}<br>{corr_sym}=%{{z:.2f}}<br>n=%{{customdata:.0f}}<extra></extra>')),
           'correlations')
     st.dataframe(counts, width='stretch')
     a, b = st.selectbox('Scatter pair', list(candidates), format_func=lambda pair: f'{label(pair[0])} × {label(pair[1])}')
@@ -259,10 +279,35 @@ def _paired(w, rows):
         return
     matched = [(athlete, pair[0].value, pair[-1].value) for athlete, pair in
                by_athlete(r for r in selected if r.date in (pre, post)).items() if len(pair) == 2]
-    dz = cohen_dz([r[1] for r in matched], [r[2] for r in matched])
+    pre_vals = [r[1] for r in matched]
+    post_vals = [r[2] for r in matched]
+    dz = cohen_dz(pre_vals, post_vals)
+    gz = hedges_gz(pre_vals, post_vals)
+    rel = test_retest_reliability(pre_vals, post_vals)
+    d = w.preferences.decimals
     table(pd.DataFrame([(a, b, c, c-b) for a, b, c in matched], columns=['Athlete ID', 'Pre', 'Post', 'Change']))
-    metrics([('Paired athletes', len(matched)), ('Cohen’s dz', pretty(dz, w.preferences.decimals))])
-    st.caption(f'Unit: {key[1]}. dz standardizes post minus pre by the sample SD of paired differences. No statistical significance is inferred.')
+    metrics([('Paired athletes', len(matched)), ('Cohen’s dz', pretty(dz, d)), ('Hedges’ gz', pretty(gz, d))])
+    if rel is not None:
+        metrics([
+            ('Empirical TE', f'{pretty(rel.te, d)} {key[1]}'),
+            ('Empirical MDC95', f'{pretty(rel.mdc95, d)} {key[1]}'),
+            ('Consistency ICC(3,1)', pretty(rel.icc_3_1, d)),
+            ('TE CV (%)', pretty(rel.te_pct, d)),
+        ])
+        st.caption('Empirical TE/ICC assumes these two dates represent test–retest trials without true intervention change. Interpret accordingly.')
+    if matched:
+        slope_fig = go.Figure()
+        for idx, (aid, v_pre, v_post) in enumerate(matched):
+            slope_fig.add_trace(go.Scatter(
+                x=[pre.isoformat(), post.isoformat()], y=[v_pre, v_post],
+                mode='lines+markers', name=aid,
+                line=dict(color=COLORS[idx % len(COLORS)], width=2.2),
+                marker=dict(size=8),
+            ))
+        slope_fig.update_yaxes(title_text=f'Result ({key[1]})')
+        slope_fig.update_xaxes(title_text='Comparison dates', type='category')
+        chart(slope_fig, 'paired_slope', 320)
+    st.caption(f'Unit: {key[1]}. dz and Hedges’ gz standardize post minus pre by the sample SD of paired differences. No statistical significance is inferred.')
 
 
 def analytics(w, rows):

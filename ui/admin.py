@@ -3,10 +3,11 @@ import streamlit as st
 
 from core.catalog import CATEGORIES, DIRECTIONS, Preferences, TestDefinition
 from core.data import split_series
-from core.statistics import METHODOLOGY, UNITS, convert
+from core.statistics import (METHODOLOGY, UNITS, convert, eccentric_utilization_ratio,
+                             estimate_1rm, limb_symmetry_index, signal_to_noise)
 from reports.exporters import FORMATS, export
 from reports.model import KINDS, make_report
-from ui.common import hero, label, metrics, records
+from ui.common import hero, label, metrics, pretty, records
 
 
 def _parse_float(value):
@@ -93,6 +94,40 @@ def _prefs(w):
         st.rerun()
 
 
+def _calculators(w):
+    st.subheader('Sport science calculators')
+    st.caption('Transparent reference calculators. Results are preview-only and never overwrite stored observations.')
+    d = w.preferences.decimals
+    c1, c2 = st.columns(2)
+    with c1.container(border=True):
+        st.markdown('**Eccentric Utilization Ratio (EUR)**')
+        cmj = st.number_input('CMJ height (same unit)', min_value=0.01, value=38.0, format='%g', key='calc_cmj')
+        sj = st.number_input('Squat Jump height (same unit)', min_value=0.01, value=34.0, format='%g', key='calc_sj')
+        eur = eccentric_utilization_ratio(cmj, sj)
+        st.metric('EUR (CMJ / SJ)', pretty(eur, d))
+    with c2.container(border=True):
+        st.markdown('**Limb Symmetry Index (LSI)**')
+        left = st.number_input('Left limb value', min_value=0.01, value=285.0, format='%g', key='calc_left')
+        right = st.number_input('Right limb value', min_value=0.01, value=300.0, format='%g', key='calc_right')
+        lsi = limb_symmetry_index(left, right)
+        st.metric('LSI (%)', f"{pretty(lsi['lsi_pct'], d)}%")
+        st.caption(f"Asymmetry: {pretty(lsi['asymmetry_pct'], d)}% · Stronger side: {lsi['dominant']}")
+    c3, c4 = st.columns(2)
+    with c3.container(border=True):
+        st.markdown('**1RM Estimator (Epley & Brzycki)**')
+        load = st.number_input('Load lifted (kg or lb)', min_value=0.1, value=100.0, format='%g', key='calc_load')
+        reps = int(st.number_input('Repetitions (1–15)', min_value=1, max_value=15, value=5, step=1, key='calc_reps'))
+        est = estimate_1rm(load, reps)
+        st.text(f"Epley: {pretty(est['epley'], d)} · Brzycki: {pretty(est['brzycki'], d)}")
+    with c4.container(border=True):
+        st.markdown('**Signal-to-Noise (SWC / SEM)**')
+        swc_in = st.number_input('SWC (0.2 × between-athlete SD)', min_value=0.001, value=1.2, format='%g', key='calc_swc')
+        err_in = st.number_input('SEM or Typical Error', min_value=0.001, value=0.8, format='%g', key='calc_sem')
+        ratio, rating = signal_to_noise(swc_in, err_in)
+        st.metric('SWC / Error', pretty(ratio, d))
+        st.caption(rating)
+
+
 def settings(w):
     hero('Workspace settings', 'CONFIGURATION', 'Manage test procedures, comparability, and display preferences.')
     with st.container(border=True):
@@ -101,7 +136,7 @@ def settings(w):
     if w.demo:
         st.info('Demo definitions are read-only. Start an empty workspace to register tests and preferences.')
     else:
-        control = st.radio('Settings section', ['Test definitions', 'Workspace preferences', 'Unit conversion'], horizontal=True)
+        control = st.radio('Settings section', ['Test definitions', 'Workspace preferences', 'Unit conversion', 'Sport science calculators'], horizontal=True)
         if control == 'Test definitions':
             _catalog(w)
         if control == 'Workspace preferences':
@@ -119,6 +154,8 @@ def settings(w):
                     st.text(f'{value:g} {source} = {result:.8g} {target}')
                 except ValueError as error:
                     st.error(str(error))
+        if control == 'Sport science calculators':
+            _calculators(w)
 
 
 def reports_page(w, rows):
@@ -182,6 +219,45 @@ def reports_page(w, rows):
         st.success(f'Report ready · {generated[2]:,} filtered observations.')
         prefix = 'fictional-demo-' if w.demo else ''
         st.download_button(f'Download {format_label}', generated[1], f'{prefix}performance-report.{fmt}', FORMATS[fmt], on_click='ignore')
+
+    st.divider()
+    with st.expander('Editorial motion video & design kit (MP4 · Blender 3D · Canva)', expanded=False):
+        from reports.video import ASPECTS, THEMES, VideoSpec, render_video_bytes
+        from video_studio.design_bridge import export_design_kit_zip
+
+        st.caption('Generate a broadcast-style motion-graphics MP4 (zero AI artifacts, zero emoji clutter) or export a Canva Bulk Create / Blender 3D / DaVinci / Remotion Design Kit (.zip).')
+        vc1, vc2, vc3 = st.columns(3)
+        aspect = vc1.selectbox('Video aspect', list(ASPECTS), format_func=lambda a: '16:9 Broadcast (1920×1080)' if a == '16:9' else '9:16 Vertical (1080×1920)', key='vid_aspect')
+        theme = vc2.selectbox('Editorial theme', list(THEMES), format_func=str.title, key='vid_theme')
+        include_audio = vc3.checkbox('Subtle studio audio bed', value=True, key='vid_audio')
+        b1, b2 = st.columns(2)
+        v_key = (w.revision, kind, pairs, chart_key, include, aspect, theme, include_audio, tuple(row.key for row in rows))
+        if b1.button('Render editorial MP4', type='primary', key='btn_render_mp4'):
+            with st.spinner('Rendering broadcast frames and encoding H.264 MP4 locally…'):
+                try:
+                    report = make_report(rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
+                    mp4 = render_video_bytes(report, VideoSpec(aspect=aspect, theme=theme, include_audio=include_audio))
+                    st.session_state['rendered_video'] = v_key, mp4
+                except (ValueError, RuntimeError) as error:
+                    st.error(str(error))
+        if b2.button('Prepare Canva / Blender Design Kit (.zip)', key='btn_design_kit'):
+            with st.spinner('Packaging Canva Bulk Create CSV, transparent 2× PNG, SVG, and Blender/Remotion spec…'):
+                try:
+                    report = make_report(rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
+                    kit = export_design_kit_zip(report, theme=theme)
+                    st.session_state['rendered_kit'] = v_key, kit
+                except ValueError as error:
+                    st.error(str(error))
+
+        vid_ready = st.session_state.get('rendered_video')
+        if vid_ready and vid_ready[0] == v_key:
+            prefix = 'fictional-demo-' if w.demo else ''
+            st.video(vid_ready[1])
+            st.download_button('Download Broadcast MP4', vid_ready[1], f'{prefix}performance-video-{aspect.replace(":", "x")}.mp4', 'video/mp4', on_click='ignore')
+        kit_ready = st.session_state.get('rendered_kit')
+        if kit_ready and kit_ready[0] == v_key:
+            prefix = 'fictional-demo-' if w.demo else ''
+            st.download_button('Download Design Kit (.zip)', kit_ready[1], f'{prefix}performance-design-kit.zip', 'application/zip', on_click='ignore')
 
 
 def about():

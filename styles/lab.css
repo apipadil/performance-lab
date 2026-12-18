@@ -1,10 +1,18 @@
-[data-testid="stMainBlockContainer"] { max-width: 1440px; padding-top: 3.5rem; }
-.lab-eyebrow { font-size: .76rem; font-weight: 800; letter-spacing: .14em; line-height: 1.5; opacity: .88; }
-.lab-eyebrow span { padding: 0 .4rem; opacity: .75; }
-[data-testid="stMetricValue"] { font-size: clamp(1.1rem, 2.6vw, 2rem); font-weight: 710; }
-[data-testid="stMetric"] { min-width: 0; }
-[data-testid="stSidebarNavLink"] { font-weight: 580; }
-[data-testid="stSidebarNavLink"][aria-current="page"] { font-weight: 750; }
+[data-testid="stMainBlockContainer"] { max-width: 1440px; padding-top: 3.2rem; }
+.lab-eyebrow {
+  font-size: .74rem; font-weight: 780; letter-spacing: .16em; line-height: 1.5;
+  opacity: .78; text-transform: uppercase;
+}
+.lab-eyebrow span { padding: 0 .45rem; opacity: .55; }
+[data-testid="stMetricValue"] {
+  font-size: clamp(1.15rem, 2.4vw, 1.95rem); font-weight: 720;
+  font-variant-numeric: tabular-nums; letter-spacing: -.02em;
+}
+[data-testid="stMetricLabel"] { font-size: .82rem; font-weight: 600; letter-spacing: .01em; opacity: .82; }
+[data-testid="stMetric"] { min-width: 0; border-radius: .65rem; transition: border-color .15s ease; }
+[data-testid="stDataFrame"] { font-variant-numeric: tabular-nums; }
+[data-testid="stSidebarNavLink"] { font-weight: 560; border-radius: .45rem; }
+[data-testid="stSidebarNavLink"][aria-current="page"] { font-weight: 740; }
 [data-testid="stSidebarNavLink"]::before {
   content: ""; display: inline-block; width: 1.02rem; height: 1.02rem; flex: 0 0 1.02rem;
   background-color: currentColor; opacity: .85; mask: var(--nav-icon) center / contain no-repeat;
@@ -20,7 +28,6 @@
 [data-testid="stSidebarNavLink"][href$="/about"] { --nav-icon: url('/app/static/info.svg'); }
 [data-testid="stAppDeployButton"] { display: none; }
 @media (max-width: 640px) {
-  [data-testid="stMainBlockContainer"] { padding: 3.3rem .85rem 1rem; }
+  [data-testid="stMainBlockContainer"] { padding: 3.1rem .85rem 1rem; }
   [data-testid="stMetric"] { padding: .72rem; }
 }
-

@@ -6,7 +6,8 @@ import pandas as pd
 import streamlit as st
 
 from core.catalog import Athlete, ID_PATTERN
-from core.data import FIELDS, Workspace, csv_bytes, frame, parse_row, validate_csv
+from core.data import (FIELDS, Workspace, csv_bytes, frame, parse_row, validate_csv,
+                       workspace_from_json, workspace_to_json)
 from ui.common import hero, issue_table, label, page_link, records, table
 
 
@@ -148,6 +149,32 @@ def testing_page(w: Workspace, rows):
                 st.rerun()
 
 
+def _snapshot_controls(w: Workspace):
+    with st.expander('Workspace snapshot (local JSON save / restore)', expanded=False):
+        st.caption('Save or restore your complete in-memory session (observations, roster, custom definitions, SEM, confirmations, and preferences) as a local JSON file. Nothing is written to disk automatically.')
+        snap_name = 'fictional-demo-snapshot.json' if w.demo else 'performance-lab-snapshot.json'
+        st.download_button('Download workspace snapshot (.json)', workspace_to_json(w), snap_name, 'application/json', on_click='ignore')
+        uploaded_snap = st.file_uploader('Restore a saved snapshot (.json)', type=['json'], max_upload_size=5,
+                                         key=f'snap_upload_{st.session_state.get("upload_epoch", 0)}')
+        if uploaded_snap is not None:
+            confirm_restore = st.checkbox('Replace the current in-memory workspace with this snapshot.', key=f'snap_ack_{uploaded_snap.file_id}')
+            if st.button('Restore snapshot', type='primary', disabled=not confirm_restore):
+                try:
+                    restored = workspace_from_json(uploaded_snap.getvalue())
+                except ValueError as error:
+                    st.error(str(error))
+                else:
+                    epoch = st.session_state.get('upload_epoch', 0) + 1
+                    for key in list(st.session_state.keys()):
+                        if key != '_navigation':
+                            del st.session_state[key]
+                    st.session_state['workspace'] = restored
+                    st.session_state['upload_epoch'] = epoch
+                    st.session_state['import_notice'] = f'Restored workspace snapshot · {len(restored.rows):,} observation(s) and {len(restored.athletes):,} athlete profile(s).'
+                    st.toast('Workspace restored', icon=':material/check_circle:')
+                    st.rerun()
+
+
 def data_page(w: Workspace, rows, reset):
     hero('Data management', 'OPERATIONS', 'Validate, review and download records without writing uploaded data to disk.')
     st.download_button('Download empty CSV template', csv_bytes([]), 'testing-template.csv', 'text/csv', on_click='ignore')
@@ -155,6 +182,7 @@ def data_page(w: Workspace, rows, reset):
                        on_click='ignore', disabled=not rows)
     with st.expander('Preview current selection'):
         records(rows)
+    _snapshot_controls(w)
     if w.demo:
         st.info('Demo observations are fictional. Starting a real workspace removes only the in-memory demo data.')
         if st.button('Start empty workspace', type='primary'):

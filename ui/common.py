@@ -55,12 +55,19 @@ def bar_figure(data, **kwargs):
 
 
 def chart(fig, key, height=340):
-    fig.update_layout(height=height, margin=dict(l=15, r=18, t=22, b=20), legend_title_text='',
-                      hoverlabel=dict(namelength=-1))
+    fig.update_layout(
+        height=height,
+        margin=dict(l=15, r=18, t=24, b=20),
+        legend_title_text='',
+        font=dict(family='Inter, sans-serif'),
+        hoverlabel=dict(namelength=-1),
+    )
     st.plotly_chart(fig, key=key, width='stretch', config={'displaylogo': False, 'scrollZoom': False})
 
 
-def trend(rows, key, *, confirmed=False):
+def trend(rows, key, *, confirmed=False, mdc: float | None = None, baseline: float | None = None, show_ewma: bool = False):
+    from core.statistics import ewma
+
     data = frame(rows)
     data['date'] = data['date'].astype(str)
     units = data['unit'].unique()
@@ -68,6 +75,21 @@ def trend(rows, key, *, confirmed=False):
         raise ValueError('Choose one test and unit per chart.')
     fig = (px.line(data, x='date', y='value', color='athlete_id', markers=True, color_discrete_sequence=COLORS)
            if confirmed else px.scatter(data, x='date', y='value', color='athlete_id', color_discrete_sequence=COLORS))
+    if confirmed and mdc is not None and baseline is not None:
+        fig.add_hrect(
+            y0=baseline - mdc, y1=baseline + mdc,
+            fillcolor='rgba(57, 127, 242, 0.11)', line_width=0,
+            annotation_text='Baseline ± MDC95', annotation_position='top left',
+            annotation_font_size=11,
+        )
+        fig.add_hline(y=baseline, line_dash='dot', line_color='rgba(117, 134, 166, 0.65)', line_width=1.2)
+    if confirmed and show_ewma and data['athlete_id'].nunique() == 1 and len(data) >= 3:
+        ordered = data.sort_values('date')
+        smoothed = ewma(ordered['value'].tolist(), span=min(4, len(ordered)))
+        fig.add_scatter(
+            x=ordered['date'], y=smoothed, mode='lines',
+            name='EWMA trend', line=dict(color='#0b9c7a', width=2.2, dash='dash'),
+        )
     fig.update_xaxes(type='date', title_text='Testing date')
     fig.update_yaxes(title_text=f'Result ({units[0]})')
     chart(fig, key)
