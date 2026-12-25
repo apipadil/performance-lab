@@ -267,3 +267,26 @@ def test_faselab_bridge_keeps_row_dates_pure_and_exports_cmj_only_athletes():
     ]
     assert not warnings
 
+
+def test_idp_pdf_blank_protocol_stays_unconfirmed_in_maturation_and_growth():
+    w = _academy_workspace()
+    # Keep Height in workspace.confirmed, but clear its protocol text to whitespace.
+    w.catalog[('Height', 'cm')] = replace(w.catalog[('Height', 'cm')], protocol='   ')
+    text = PdfReader(
+        BytesIO(build_idp_pdf(w, 'U17-01', include_maturation=True, include_workload=True, as_of=date(2026, 9, 1)))
+    ).pages[0].extract_text()
+    assert 'KR 1994 · Unconfirmed' in text
+    assert 'KR 1994 · Confirmed' not in text
+    assert 'Rapid flag' not in text
+
+
+def test_idp_pdf_squad_availability_includes_team_fallback_members():
+    w = _academy_workspace()
+    w.athletes['U17-02'] = Athlete('U17-02', sport='Football', team='U-17', position='CM')
+    text = PdfReader(
+        BytesIO(build_idp_pdf(w, 'U17-01', include_maturation=True, include_workload=True, as_of=date(2026, 9, 1)))
+    ).pages[0].extract_text()
+    assert 'Squad 2/2 avail.' in text
+    assert 'Squad 1/1 avail.' not in text
+
+

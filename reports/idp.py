@@ -239,12 +239,14 @@ def _build_athlete_snapshot(
     for row in athlete_rows:
         series_map[row.series].append(row)
 
+    comparable_confirmed = {k for k, d in workspace.catalog.items() if comparable(d, workspace.confirmed)}
+
     test_summaries: list[dict] = []
     confirmed_count = 0
     for key in sorted(series_map, key=lambda k: (k[0].casefold(), k[1])):
         obs = sorted(series_map[key], key=lambda r: r.date)
         definition = workspace.catalog.get(key)
-        is_confirmed = bool(definition is not None and comparable(definition, workspace.confirmed))
+        is_confirmed = key in comparable_confirmed
         if is_confirmed:
             confirmed_count += 1
         sem, mdc = reliability(definition, is_confirmed) if definition is not None else (None, None)
@@ -276,10 +278,8 @@ def _build_athlete_snapshot(
 
     bilateral_rows: list[dict] = []
     for pair in sorted(workspace.bilateral_pairs.values(), key=lambda p: (p.label.casefold(), p.pair_id)):
-        left_def = workspace.catalog.get((pair.left_test, pair.unit))
-        right_def = workspace.catalog.get((pair.right_test, pair.unit))
-        left_ok = bool(left_def is not None and comparable(left_def, workspace.confirmed))
-        right_ok = bool(right_def is not None and comparable(right_def, workspace.confirmed))
+        left_ok = (pair.left_test, pair.unit) in comparable_confirmed
+        right_ok = (pair.right_test, pair.unit) in comparable_confirmed
         pts = bilateral_asymmetry_series(athlete_rows, pair, left_confirmed=left_ok, right_confirmed=right_ok)
         if pts:
             bilateral_rows.append({'pair': pair, 'latest': pts[-1]})
@@ -299,14 +299,14 @@ def _build_athlete_snapshot(
     if include_maturation:
         if athlete is not None:
             rae = birth_quarter(athlete.dob)
-            mat_points = longitudinal_maturation_history(athlete, athlete_rows, workspace.confirmed)
+            mat_points = longitudinal_maturation_history(athlete, athlete_rows, comparable_confirmed)
             if mat_points:
                 maturation = mat_points[-1]
         height_obs = series_map.get(('Height', 'cm'), [])
         if height_obs:
             vels = growth_velocity_series(
                 height_obs,
-                confirmed=('Height', 'cm') in workspace.confirmed,
+                confirmed=('Height', 'cm') in comparable_confirmed,
                 spurt_threshold=workspace.preferences.load_thresholds.growth_spurt_cm_yr,
             )
             if vels:
@@ -330,7 +330,7 @@ def _build_athlete_snapshot(
                     workspace.athletes,
                     all_up_to,
                     bench_key,
-                    workspace.confirmed,
+                    comparable_confirmed,
                     direction=defn.direction,
                 )
                 own_row = next((b for b in bench if b['squad_id'] == squad.squad_id), None)
@@ -362,17 +362,13 @@ def _build_athlete_snapshot(
             open_injury_active=open_injury,
         )
         if squad is not None:
-            member_ids = [
-                aid for aid, a in workspace.athletes.items()
-                if a.squad_id == squad.squad_id
-            ]
-            if member_ids:
-                squad_avail = squad_availability_summary(
-                    member_ids,
-                    ref_date,
-                    workspace.availability_entries.values(),
-                    workspace.injury_episodes.values(),
-                )
+            _, member_ids = _squad_member_ids(workspace, squad.name)
+            squad_avail = squad_availability_summary(
+                member_ids,
+                ref_date,
+                workspace.availability_entries.values(),
+                workspace.injury_episodes.values(),
+            )
         athlete_wellness = [
             w for w in workspace.wellness_entries.values()
             if w.athlete_id == athlete_id and w.obs_date <= ref_date
