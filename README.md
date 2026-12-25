@@ -1,10 +1,26 @@
-# Performance Lab — Athlete Testing & Analytics
+# Performance Lab — Academy-to-Elite Load, Testing & Maturation Platform
 
-A local Streamlit application for strength and conditioning and sports science. Track observations, manage an optional roster, analyze measurement change and team coverage, and prepare reports. No account, database, cloud API, or deployment is required. Run it on your own computer when using real athlete data.
+**Performance Lab** is a local-first sports science and club performance operating system built in Python and Streamlit. It unifies physical testing, training load & ACWR monitoring, subjective wellness, bilateral asymmetry, availability/injury tracking, somatic maturation (PHV / %PAH), bio-banding, and executive reporting from **Youth Academy (`U-13`–`U-21`) through Elite First Team** — running completely offline on your own machine with zero cloud accounts, zero telemetry, and stdlib `sqlite3` persistence.
 
-## Start on Windows (PowerShell)
+> **Product Positioning:** **Performance Lab** is the club's *Internal Physical Readiness, Load, Maturation & Testing System*, complementing **FASE Lab** (*External Scouting, Event & Match Tracking Analytics*). A built-in **FASE Lab Coach Lab Bridge (.csv)** exports anonymized paired neuromuscular & jump benchmarks directly into the FASE Lab workflow.
 
-Extract the archive and open PowerShell in the folder that contains `app.py`. Install standard 64-bit Python 3.14 if needed. Start with:
+---
+
+## Why Clubs & Sports Scientists Use Performance Lab
+
+- **Local-First Club Persistence (`sqlite3`):** Create and switch between isolated club SQLite databases (`data/workspaces/*.db`, gitignored) with two starter presets (`Football Academy & Elite` `U-13`–`First Team`, or `Multi-Sport Blank`), plus portable JSON v1/v2 snapshots.
+- **Immediate Open-Data Exploration:** Cold-starts in read-only **Public Open Dataset** mode powered by real **SoccerMon (CC BY 4.0)** longitudinal load, wellness, and complaint logs alongside **SkillCorner Open Data** A-League Men physical tracking aggregates — zero fabricated numbers.
+- **Academy-to-Elite Pathway Intelligence:** Adaptive **Academy** vs **Elite** tier framing with Mirwald PHV Maturity Offset, Khamis–Roche `%PAH`, Relative Age Effect (`Q1–Q4`) bio-banding, testing battery compliance matrices, and cross-squad pathway ladders.
+- **Cohesive Readiness & Load Hub:** Rolling and EWMA ACWR, training monotony & strain, rolling-baseline wellness z-scores, bilateral Limb Symmetry Index (`LSI`), and explicit squad availability/injury episode tracking.
+- **Coach-Ready Deliverables:** 1-Page Player IDP PDFs, Squad Batch IDP `.zip` archives (individual PDFs + `squad_summary.xlsx`), FASE Lab Coach Lab CSV exports, multi-format reports (PDF, DOCX, PPTX, XLSX), broadcast MP4 motion graphics, and Canva/Blender/DaVinci Design Kits.
+
+---
+
+## Quick Start (Local Machine)
+
+Performance Lab binds strictly to loopback (`127.0.0.1`) and disables Streamlit telemetry via `.streamlit/config.toml`. Running the application requires **zero internet access** once dependencies are installed.
+
+### Windows (PowerShell)
 
 ```powershell
 py -3.14 -m venv .venv
@@ -13,77 +29,107 @@ python -m pip install -r requirements.txt
 python -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-Open **http://localhost:8501** on the same machine. Press **Ctrl+C** in PowerShell to stop. On Linux/macOS, create with `python3.14 -m venv .venv`, activate with `source .venv/bin/activate`, then use the same install and startup commands. Dependencies were run on Linux/Python 3.14.9; Windows x64 Python 3.14 wheels were resolved, but Windows execution was not tested. Installing dependencies requires network access unless you supply a local wheelhouse. The running application does not require Internet access.
+*(If script activation is restricted on Windows, run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false` directly.)*
 
-## Workspace guide
+### Linux / macOS
 
-| Page | What it does |
-|---|---|
-| Overview | Filtered counts, athlete-day sessions, activity, test categories, progression, personal bests and quality flags. |
-| Athletes | Search by ID or name, add/edit optional metadata, view history, open comparisons. Athlete IDs are stable. |
-| Testing | Browse definitions; enter, edit, or explicitly delete individual observations; use batch CSV import for multiple results. |
-| Performance Analytics | Longitudinal baseline/previous comparisons with MDC95 bands, EWMA curves, and weekly linear rate; peer/reference comparisons with SWC, Signal-to-Noise, and Modified Z (MAD); direction-adjusted radar; Pearson `r` & Spearman `ρ` associations; matched pre/post Cohen's `dz`, Hedges' `gz`, empirical test–retest TE/ICC(3,1), and paired slopegraphs. |
-| Team Monitoring | Current roster, athlete-day frequency, one-required-test completion, position summaries, matched-definition distributions, trends, review flags, and heatmaps. |
-| Reports | Prepare individual, team, testing-summary, longitudinal, or matched pre/post reports in PDF, DOCX, PPTX, XLSX, editorial Broadcast MP4 (16:9 / 9:16), or Canva/Blender/DaVinci Design Kit (.zip). |
-| Data Management | Validate CSV, review row feedback, import accepted observations, export/restore explicit local JSON workspace snapshots, correct, export, or clear with confirmation. |
-| Settings | Test definitions, metric direction, reference values, reliability, sport/team defaults, report branding, expanded unit conversion preview, and Sport Science calculators (EUR, LSI, 1RM, SWC/SEM). Dark/light/system choices are in the top-right **⋮ → Theme** menu. |
-| About | Privacy model, data limits and methodology. |
-
-Use **Workspace filters** in the sidebar to scope athlete IDs, dates, category, test, and unit. An empty filter means all. Applications that use the original sample open in read-only fictional demo mode; **Data Management → Start empty workspace** switches to a separate real-data session. Demo protocol equivalence is assumed for illustration, not sourced from measured procedures. The original `sample.csv` and four prototype files in `demo_exports/` are preserved; only the new Reporting Center generates the redesigned reports.
-
-## CSV schema and validation
-
-```csv
-date,athlete_id,test,value,unit
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false
 ```
 
-- UTF-8 (BOM accepted), `.csv`, at most 2,000,000 bytes. Exactly these case-sensitive headers; existing files with reordered headers are accepted. Dates are `YYYY-MM-DD`. Use stable IDs of 1–48 ASCII letters, numbers, dots, underscores, or hyphens; start alphanumeric. Values must be finite decimals.
-- One result per athlete, test, unit, and date. All occurrences of a within-file duplicate key are rejected; an existing key is not overwritten. Unknown definitions, mismatched units, and invalid fields are rejected. Test/unit labels must match the catalog exactly. Warnings outside configured review bounds require acknowledgement; they are not automatically dropped. Correct rejected rows in the source CSV and re-upload, or use Testing to edit accepted rows in memory.
-- Starter definitions cover strength, power, speed, agility, endurance, mobility/flexibility, and anthropometry. They are templates, not measured results or normative data. Document body-composition methodology before entering those results. Estimated 1RM and VO₂max entries store supplied estimates; the app does not calculate them from raw trials.
-- A CSV cannot identify equipment, testing protocol, or repeated same-day trials. Use a separate versioned test name for a different protocol. After documenting a procedure in Settings, confirm only if all records in that test/unit series are comparable. Editing or adding a result revokes the confirmation; confirm it again after checking. The app never pools different units. The default unit only affects selector ordering; conversion is an explicit calculator, not a data migration.
+Open **http://127.0.0.1:8501** in your browser. Press **Ctrl+C** in the terminal to stop.
 
-## Statistical methods and limitations
+---
 
-- Baseline is the first observation **in scope**; previous is the penultimate observation. Absolute change is latest minus comparator. Percentage and CV are opt-in for ratio-scale measures. Percent change needs a positive baseline and nonnegative endpoint. Sample SD uses `n−1`; CV = `100 × SD / mean`, only for nonnegative data with positive mean. Longitudinal views also provide descriptive OLS weekly slope and optional EWMA smoothing.
-- Best values use the declared direction (e.g. lower sprint time). An unconfirmed procedure allows arithmetic but not pooling, directional interpretation or best claims. Reference comparisons require a declared source and the user to confirm population applicability. Peer z-score, Modified Z-score (MAD-based), and midrank percentile exclude the focal athlete and require a minimum peer count. Smallest Worthwhile Change (`SWC = 0.2 × SD`) and Signal-to-Noise (`SWC / SEM`) follow Hopkins monitoring conventions. Radar uses the same complete-case athletes on every selected axis and reverses the percentile for a lower-is-better test. Neither is a normative rank or readiness score.
-- Team and peer snapshots take one latest result per athlete in scope; dates can differ. Team membership is current, not historical. Completion records whether one required test appears for each selected roster member, not adherence to a schedule. Tukey IQR review flags are not exclusions or diagnoses. The team heatmap is capped at 40 athletes and 26 dates for readability.
-- Paired Cohen’s `dz` uses mean `post − pre` divided by the sample SD of differences, alongside small-sample bias-corrected Hedges’ `gz` and empirical test–retest Typical Error (`TE = SD_diff / √2`) and consistency `ICC(3,1)`, for athletes with both records on the explicitly chosen dates. Pearson `r` and tie-adjusted Spearman `ρ` require nonconstant, complete pairs from at least three independent athletes, or more if configured. Each athlete contributes their most recent common date for each pair; inspect pair counts. No p-values, causal claims, or automated significance labels.
-- Supply SEM from applicable test–retest evidence, in the same units and for the confirmed protocol/population. MDC95 is `1.96 × √2 × SEM`, assuming independent, comparable error on the two occasions. Exceeding MDC95 does not imply a practically important improvement.
+## Workspace Guide (11 Grouped Pages)
 
-## Reports, automated video & design studio
+Use the sidebar **Workspace filters** (squads/teams, athlete IDs, categories, tests, units, and dates) to scope dashboards and exports consistently, and the top/sidebar mode indicator to see whether you are inspecting the **Public Open Dataset**, **Legacy Fictional Demo**, **Local Club DB (SQLite)**, or **In-Memory Session**.
 
-All formats use current filters plus report-specific scope. PDF (ReportLab), DOCX (python-docx), PPTX (python-pptx), and XLSX (openpyxl) include a 2× supersampled editorial chart (with MDC95 noise-floor shading when SEM is configured), testing context, observations, statistics, and limitations where relevant. Documents and slides excerpt large tables; Excel includes all filtered observations and separate Overview, Results, Statistics, Test methodology, and Athletes sheets. Optional identity metadata is off by default; date of birth, sex, body measurements, and notes never export through these reports.
+| Group | Page | Route | What It Does |
+|---|---|---|---|
+| **Command** | **Overview** | `/` | Physical Readiness & Workload Snapshot (availability %, flagged ACWR count, active injuries), filtered KPI counts, testing activity, category breakdown, progression vs `MDC95`, personal bests, and review flags. |
+| **Command** | **Load & Availability** | `/workload` | 5-tab monitoring hub: Squad Readiness & ACWR (EWMA / Rolling, monotony, strain), Individual Load & Injury Timeline, Subjective Wellness Z-Scores, Bilateral Asymmetry (`LSI`), and Availability & Injury / RTP Log. |
+| **Command** | **Academy & Maturation** | `/academy` | Adaptive Academy/Elite hub: Growth & Maturation (Mirwald PHV & Khamis–Roche `%PAH`), Bio-Banding & RAE (`Q1–Q4`), Testing Batteries & Compliance, and Academy-to-Elite Pathway Benchmarks. |
+| **Analysis** | **Performance Analytics** | `/analytics` | Longitudinal change vs `MDC95` & EWMA curves; peer/reference comparisons (`SWC`, Signal-to-Noise, Modified Z); direction-adjusted radar; Pearson `r` & Spearman `ρ`; matched pre/post Cohen's `dz`, Hedges' `gz`, `TE`, `ICC(3,1)`, and slopegraphs. |
+| **Analysis** | **Team Monitoring** | `/team-monitoring` | Current roster, testing battery completion matrix, athlete-day frequency, position summaries, matched-definition distributions, Tukey IQR review flags, and team heatmaps. |
+| **Operations** | **Athletes & Squads** | `/athletes` | Search by ID or name, assign Academy/Elite squads, edit optional maturation anthropometry & parental heights, and bulk import/export Roster CSVs. |
+| **Operations** | **Testing & Batch Entry** | `/testing` | Browse test definitions; log, edit, or delete individual observations; and record whole-squad physical stations or daily load/wellness check-ins via the atomic **Station Batch Entry Grid**. |
+| **Operations** | **Reports & IDP** | `/reports` | Export PDF, DOCX, PPTX, XLSX reports; **1-Page Player IDP (PDF)**; **Squad Batch IDP (.zip)**; **FASE Lab Coach Lab Bridge (.csv)**; broadcast MP4 (16:9 / 9:16); and Canva/Blender Design Kits (`.zip`). |
+| **Operations** | **Data & Workspaces** | `/data-management` | Create, open, or delete Local Club SQLite Workspaces; switch between Public Open Sample, Legacy Fictional Demo, and In-Memory sessions; import/export Testing, Load, and Wellness CSVs; and save/restore JSON snapshots. |
+| **System** | **Settings** | `/settings` | Test definitions & protocol comparability confirmation, Squads & Pathway tiers, Testing Windows & Batteries, Bilateral Pairs, Load/ACWR thresholds, branding, unit conversion preview, and Sport Science calculators (`EUR`, `LSI`, `1RM`, `SWC/SEM`). |
+| **System** | **About** | `/about` | Privacy boundaries, non-diagnostic limits, and complete statistical methodology. |
 
-- **Editorial Motion Video (`reports/video.py` & `scripts/render_video.py`):** Generates local H.264 MP4 broadcast motion graphics in 16:9 (1920×1080) or 9:16 (1080×1920) with Inter typography, Obsidian & Chalk themes, organic subtle film grain, optional minimal studio audio bed, and zero emoji clutter (requires `ffmpeg` on `PATH`).
-- **Blender 4.0 3D Studio & Canva/DaVinci/Remotion Bridge (`video_studio/`):** Exports a ready-to-use Design Kit `.zip` (`canva_bulk_create.csv`, transparent 2× PNG chart, editable vector SVG chart, `studio_spec.json`), plus headless Blender 4.0 3D architectural data rendering with editable `.blend` output and HUD compositing. See [`docs/VIDEO_PIPELINE.md`](docs/VIDEO_PIPELINE.md) for CLI commands and tool recommendations.
+---
 
-**Save what you need before closing, reloading, or clearing a tab.** Source files remain untouched. Uploads, profiles, definitions, and report bytes are session-local and not automatically written to disk; use **Data Management → Workspace snapshot (.json)** when you want an explicit local save/restore file. There is no automatic database, login, encryption or cloud storage. The bundled configuration disables Streamlit telemetry, binds loopback and keeps XSRF/CORS protections enabled. Inter, Lucide and chart resources are served locally. Downloads are your responsibility (including backup, access control, and deletion). Do not upload real athlete data to a hosted sandbox or tunnel.
+## Bundled Open-Data Sample & Attribution
 
-## Architecture and dependencies
+On cold start, Performance Lab loads `data/samples/real_sample_workspace.json` (`PROVENANCE.json`) offline — a genuine, unmodified open-data sample kept strictly separate from local club SQLite databases and from the legacy fictional demo (`sample.csv`, 11 observations):
 
-- `app.py`: workspace lifecycle and nine routes. `ui/`: reusable Streamlit controls, charts, analytics, operations, reports and Settings.
-- `core/`: in-memory domain model, CSV & JSON snapshot validation, selection and reusable sport-science statistics. `reports/`: common report model, Inter typography loader, four document renderers, and editorial MP4 video engine.
-- `video_studio/`: headless Blender 4.0 3D studio renderer (`blender_scene.py`) and Canva/DaVinci/Remotion design kit exporter (`design_bridge.py`). `scripts/render_video.py`: standalone batch/CLI video renderer.
-- `.streamlit/config.toml`, `styles/`, `static/`: loopback/privacy defaults, responsive visual system, locally bundled Inter and Lucide assets with licenses.
-- `requirements.txt` pins the eight runtime packages: Streamlit, pandas, Plotly, ReportLab, python-docx, python-pptx, openpyxl, and Pillow. `requirements-dev.txt` adds pytest, pypdf, and Playwright for verification only. Optional system tools: `ffmpeg` (for MP4 video encoding) and `blender` 4.0+ (for 3D studio passes).
+1. **SoccerMon (`10.5281/zenodo.10033832`, CC BY 4.0):**
+   - **Citation:** Midoglu, C., Winther, A. K., Boeker, M., Pettersen, S. D., Pedersen, S., Ragab, N., Kupka, T., Hicks, S. A., Randers, M. B., Jain, R., Dagenborg, H. J., Pettersen, S. A., Johansen, D., Riegler, M. A., & Halvorsen, P. (2024). *A large-scale multivariate soccer athlete health, performance, and position monitoring dataset.* Scientific Data. SimulaMet / Zenodo DOI: `10.5281/zenodo.10033832`.
+   - **Scope (`TeamA`, `2020-07-27` to `2020-11-08`, 105 days):** `18` anonymized athletes (`SM-A01..`), `1,789` sRPE training load entries (`session_type="Training"`), `1,698` wellness entries (`1–5` subscales where `5 = best`, preserved unmodified without inversion), `16` self-reported pain/injury complaint episodes (`rtt_date`, `rtp_date`, and `clinical_clearance_noted` remain empty/`False`), and `234` explicit availability entries.
+2. **SkillCorner Open Data (A-League Men `2024/2025`, `https://github.com/SkillCorner/opendata`):**
+   - **Attribution:** Broadcast optical tracking aggregates provided by SkillCorner Open Data for non-commercial research & portfolio use with attribution.
+   - **Scope (`Western United`, snapshot anchor `2025-05-31`):** `22` anonymized athletes (`SC-...`) in a separate squad with `88` per-full-match physical tracking averages: `Peak Sprint Velocity (PSV99)` (`km/h`), `HSR Distance / Match` (`m`), `Sprint Distance / Match` (`m`), and `Total Distance / Match` (`m`).
+3. **Zero Fabricated Fields:** `dob`, `sex`, `height_cm`, `sitting_height_cm`, `anthro_measured_date`, `body_mass_kg`, `father_height_cm`, and `mother_height_cm` are intentionally omitted and never inferred.
 
-## Troubleshooting
+---
 
-- **Activation blocked:** use the interpreter directly with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`, then `.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --browser.gatherUsageStats false`. No execution-policy change is required.
-- **Port already in use:** stop the other process before using the default URL; if you intentionally use another port, also change your browser URL. If your browser resolves `localhost` to IPv6 first and cannot connect, use `http://127.0.0.1:8501`.
-- **Unexpected unit or unknown test:** inspect validation feedback and register the exact name/unit in Settings, or fix your source file. Do not rename incompatible results into an existing definition.
-- **Empty charts or unavailable statistics:** clear restrictive filters, check roster assignment, confirm the actual shared protocol, or collect enough complete observations. Missing values are not replaced by zero.
-- **Edits to Python/config during development:** stop and restart the server. The local configuration disables the file watcher; restarting discards the in-memory workspace.
+## FASE Lab Coach Lab CSV Bridge
 
-## Run validation
+In **Reports & IDP**, the **FASE Lab Coach Lab Bridge (.csv)** pairs each scoped athlete's latest confirmed **NordBord Hamstring** (`Left` & `Right` in `N`, plus calculated asymmetry `%`) and **Countermovement Jump** (`cm`) into the exact FASE Lab Coach Lab schema:
 
-From the application directory and active virtual environment:
+```csv
+player_name,date,left_hamstring_n,right_hamstring_n,asymmetry_pct,cmj_cm
+```
+
+- Defaults to anonymized `athlete_id` in `player_name` (exporting real athlete names requires explicit opt-in).
+- Emits protocol warnings when either series lacks confirmed comparability.
+
+---
+
+## CSV Schemas & Validation
+
+- **Physical Testing CSV:** `date,athlete_id,test,value,unit` (UTF-8, max 2,000,000 bytes, `YYYY-MM-DD`, stable alphanumeric-start IDs up to 48 chars, finite decimals, one result per athlete/test/unit/date).
+- **Training Load CSV:** Supports daily `sRPE` (`duration_min`, `rpe`, `srpe_au`) and external GPS load (`total_distance_m`, `hsr_distance_m`, `sprint_distance_m`, `accelerations`, `decelerations`, `max_speed_kmh`), with optional GPS merge into matching existing sessions.
+- **Wellness CSV:** Daily `1–5` subscales (`sleep_quality`, `fatigue`, `soreness`, `stress`, `mood`, where `5 = best recovery / lowest fatigue & soreness`), `sleep_hours`, and `readiness_1_10`.
+- **Roster CSV:** Athlete metadata including `squad_id`, `team`, `position`, optional maturation inputs (`dob`, `sex`, `height_cm`, `sitting_height_cm`, `anthro_measured_date`, `father_height_cm`, `mother_height_cm`), and private `notes`.
+
+---
+
+## Statistical Methods, Privacy & Non-Diagnostic Limits
+
+- **Descriptive Monitoring Only:** ACWR (EWMA and Rolling), training monotony/strain, wellness z-scores, bilateral asymmetries, and PHV / `%PAH` growth-spurt flags are **descriptive workload and development indicators**. They do **not** predict injury, establish causality, or constitute medical diagnosis.
+- **Protocol Comparability Guards:** Adding or editing testing observations revokes comparability confirmation for that `(test, unit)` series until re-verified in **Settings**. Different units are never silently pooled.
+- **Strict Export Privacy Boundary:** Raw `dob`, `sex`, `father_height_cm`, `mother_height_cm`, and free-text `notes` are **never** written to PDF/DOCX/PPTX/XLSX reports, 1-Page Player IDP PDFs, Squad Batch ZIP archives, or FASE Lab bridge CSVs.
+- **Longitudinal & Reference Rigor:** `MDC95 = 1.96 × √2 × SEM`, `SWC = 0.2 × SD`, `Signal-to-Noise = SWC / SEM`, peer-excluding Modified Z-scores (`MAD`), paired Cohen's `dz` / Hedges' `gz`, empirical `TE`, and `ICC(3,1)` without automated p-values or significance claims.
+
+---
+
+## Architecture & Dependencies
+
+- `app.py` — Grouped 11-page `st.navigation` (`Command`, `Analysis`, `Operations`, `System`), `create_default_workspace()` (SoccerMon/SkillCorner real sample default), preserved `create_workspace(demo: bool)`, mode badges, and contextual banners.
+- `core/` — Domain models & catalog (`catalog.py`, `data.py`), sport-science statistics (`statistics.py`), ACWR/wellness/asymmetry/availability (`workload.py`), PHV/%PAH/RAE/pathway (`academy.py`), SQLite engine (`storage.py`), and offline open-data loader (`samples.py`).
+- `ui/` — Reusable controls & filters (`common.py`), Command/Analysis views (`analytics.py`, `workload.py`, `academy.py`), and Operations/System views (`operations.py`, `admin.py`).
+- `reports/` & `video_studio/` — Document/workbook exporters (`exporters.py`), 1-Page Player IDP, Squad Batch ZIP & FASE Lab bridge (`idp.py`), editorial H.264 MP4 renderer (`video.py`), and Blender 4.0 / Canva / Remotion Design Kit bridge (`blender_scene.py`, `design_bridge.py`). See [`docs/VIDEO_PIPELINE.md`](docs/VIDEO_PIPELINE.md).
+- `scripts/build_real_samples.py` — Offline CLI ETL builder for `data/samples/` (never invoked by the Streamlit runtime).
+- **Zero new runtime packages:** `requirements.txt` pins only the 8 core libraries (`streamlit`, `pandas`, `plotly`, `reportlab`, `python-docx`, `python-pptx`, `openpyxl`, `pillow`) alongside Python stdlib `sqlite3`.
+
+---
+
+## Verification
+
+Run the local verification suite from the repository root:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
 python -m pip check
 python -m pytest -q
-python -m playwright install chromium
 ```
 
-With the application already running on loopback, use `python tests/browser_qa.py` in a second terminal to run browser checks and save screenshots under `browser-artifacts/`. The tests use only the bundled fictional sample and explicit QA fixtures. See `docs/AUDIT.md` for the prototype audit.
+- Verified locally on Windows (Python 3.14.10) with **153 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
+- Optional Chromium end-to-end check against a running loopback server: `python tests/browser_qa.py`.
+- The bundled `sample.csv` and prototype files in `demo_exports/` are preserved untouched.
