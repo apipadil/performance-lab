@@ -337,8 +337,69 @@ def test_khamis_roche_only_point_and_velocity_param_guards():
     assert hist[0].method == 'Khamis-Roche 1994'
     assert hist[0].maturity_offset is None and hist[0].see_years is None
     assert hist[0].pah_pct is not None and hist[0].bio_band == 'Pre-PHV (<85% PAH)'
+    assert not hist[0].protocol_confirmed
+    assert 'Body Mass protocol unconfirmed.' in hist[0].notes
 
     with pytest.raises(ValueError):
         growth_velocity_series(obs, min_days=0)
     with pytest.raises(ValueError):
         growth_velocity_series(obs, spurt_threshold=-1.0)
+
+
+def test_body_mass_protocol_confirmation_and_nonfinite_battery_values():
+    # Moore-only remains confirmed without Body Mass confirmed
+    moore_athlete = Athlete('M1', dob=date(2012, 3, 10), sex='M')
+    moore_obs = [
+        Result(date(2026, 3, 10), 'M1', 'Height', 165.0, 'cm'),
+        Result(date(2026, 3, 10), 'M1', 'Body Mass', 54.0, 'kg'),
+    ]
+    moore_pt = longitudinal_maturation_history(moore_athlete, moore_obs, {('Height', 'cm')})[0]
+    assert moore_pt.method == 'Moore 2015'
+    assert moore_pt.protocol_confirmed
+
+    # Mirwald requires Height, Sitting Height, and Body Mass confirmed
+    mirwald_athlete = Athlete('MW1', dob=date(2012, 3, 10), sex='M')
+    mirwald_obs = [
+        Result(date(2026, 3, 10), 'MW1', 'Height', 165.0, 'cm'),
+        Result(date(2026, 3, 10), 'MW1', 'Sitting Height', 85.0, 'cm'),
+        Result(date(2026, 3, 10), 'MW1', 'Body Mass', 54.0, 'kg'),
+    ]
+    mw_no_mass = longitudinal_maturation_history(mirwald_athlete, mirwald_obs, {('Height', 'cm'), ('Sitting Height', 'cm')})[0]
+    assert mw_no_mass.method == 'Mirwald 2002'
+    assert not mw_no_mass.protocol_confirmed
+    assert 'Body Mass protocol unconfirmed.' in mw_no_mass.notes
+    mw_all = longitudinal_maturation_history(
+        mirwald_athlete, mirwald_obs, {('Height', 'cm'), ('Sitting Height', 'cm'), ('Body Mass', 'kg')}
+    )[0]
+    assert mw_all.protocol_confirmed
+
+    # Moore + Khamis-Roche requires Height and Body Mass confirmed
+    kr_athlete = Athlete('KR1', dob=date(2012, 3, 10), sex='M', father_height_cm=178.0, mother_height_cm=165.0)
+    kr_obs = [
+        Result(date(2026, 3, 10), 'KR1', 'Height', 165.0, 'cm'),
+        Result(date(2026, 3, 10), 'KR1', 'Body Mass', 54.0, 'kg'),
+    ]
+    kr_no_mass = longitudinal_maturation_history(kr_athlete, kr_obs, {('Height', 'cm')})[0]
+    assert kr_no_mass.method == 'Moore 2015 + Khamis-Roche 1994'
+    assert not kr_no_mass.protocol_confirmed
+    assert 'Body Mass protocol unconfirmed.' in kr_no_mass.notes
+    kr_all = longitudinal_maturation_history(kr_athlete, kr_obs, {('Height', 'cm'), ('Body Mass', 'kg')})[0]
+    assert kr_all.protocol_confirmed
+
+    # battery_completion_matrix excludes non-finite values
+    bat = Battery('b1', 'Academy Std', 'u15', 'Football', (('Countermovement Jump', 'cm'), ('10 m Sprint', 's')))
+    win = Window('w1', 'Pre-Season', date(2026, 9, 1), date(2026, 9, 30))
+    bat_obs = [
+        Result(date(2026, 9, 10), 'M1', 'Countermovement Jump', 32.0, 'cm'),
+        Result(date(2026, 9, 20), 'M1', 'Countermovement Jump', math.nan, 'cm'),  # ignored; keeps 32.0
+        Result(date(2026, 9, 10), 'M1', '10 m Sprint', math.inf, 's'),  # excluded
+        Result(date(2026, 9, 12), 'M1', '10 m Sprint', -math.inf, 's'),  # excluded
+    ]
+    mat = battery_completion_matrix([moore_athlete], bat_obs, bat, win)
+    assert mat['complete_athletes'] == 0
+    assert mat['overall_pct'] == pytest.approx(50.0)
+    row = mat['rows'][0]
+    assert row['values'][('Countermovement Jump', 'cm')] == pytest.approx(32.0)
+    assert row['dates'][('Countermovement Jump', 'cm')] == date(2026, 9, 10)
+    assert row['values'][('10 m Sprint', 's')] is None
+    assert row['dates'][('10 m Sprint', 's')] is None

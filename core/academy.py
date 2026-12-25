@@ -392,11 +392,15 @@ def _build_maturation_point(
     else:
         height_ok = ('Height', 'cm') in confirmed
         sitting_ok = (not used_mirwald) or (('Sitting Height', 'cm') in confirmed)
-        protocol_confirmed = height_ok and sitting_ok
+        needs_mass = used_mirwald or (kr_res is not None)
+        mass_ok = (not needs_mass) or (('Body Mass', 'kg') in confirmed)
+        protocol_confirmed = height_ok and sitting_ok and mass_ok
         if not height_ok:
             notes.append('Height protocol unconfirmed.')
         if used_mirwald and not sitting_ok:
             notes.append('Sitting Height protocol unconfirmed.')
+        if needs_mass and not mass_ok:
+            notes.append('Body Mass protocol unconfirmed.')
 
     return MaturationPoint(
         obs_date=obs_date,
@@ -542,6 +546,8 @@ def battery_completion_matrix(
         if row.athlete_id not in athlete_ids or row.series not in required_set:
             continue
         if window is not None and not (window.start_date <= row.date <= window.end_date):
+            continue
+        if _finite_float(row.value) is None:
             continue
         key = (row.athlete_id, row.series)
         prev = latest.get(key)
