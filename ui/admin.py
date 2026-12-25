@@ -605,7 +605,7 @@ def _idp_and_bridge_section(w, rows) -> None:
         )
         if use_real_names:
             st.warning('Real athlete names will be written to the player_name column. Keep this export strictly local and private.')
-        scoped_ids = {r.athlete_id for r in rows} if rows else None
+        scoped_ids = {r.athlete_id for r in rows}
         faselab_bytes, proto_warnings = export_faselab_coach_lab_csv(
             w,
             athlete_ids=scoped_ids,
@@ -613,12 +613,18 @@ def _idp_and_bridge_section(w, rows) -> None:
         )
         for warn_msg in proto_warnings:
             st.warning(warn_msg)
+        has_faselab_rows = len(faselab_bytes.strip().splitlines()) > 1
+        if not rows:
+            st.caption('No testing observations in the current filter scope. Adjust sidebar filters to export FASE Lab rows.')
+        elif not has_faselab_rows:
+            st.caption('No NordBord Hamstring or Countermovement Jump observations found in the current filter scope.')
         st.download_button(
             'Download FASE Lab Coach Lab Bridge (.csv)',
             faselab_bytes,
             f'{prefix}faselab-coach-lab-bridge.csv',
             'text/csv',
             on_click='ignore',
+            disabled=not (rows and has_faselab_rows),
             key='dl_faselab_csv',
         )
 

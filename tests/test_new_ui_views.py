@@ -665,4 +665,111 @@ testing_page(w, list(w.rows.values()))
     assert any(b.key == 'btn_save_batch_wl' for b in at.button)
 
 
+def test_station_batch_entry_guard_keys_change_with_squad_date_and_test(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.operations import testing_page
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+w = st.session_state['w']
+testing_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    at.segmented_control(key='testing_action').set_value('Station Batch Entry').run()
+
+    proto_cb_1 = next(c for c in at.checkbox if c.key and c.key.startswith('batch_phys_proto_'))
+    key_1 = proto_cb_1.key
+    proto_cb_1.check().run()
+    assert next(c for c in at.checkbox if c.key == key_1).value is True
+
+    # Switching squad must produce a brand-new unchecked guard key
+    at.selectbox(key='batch_squad_select').select('u15').run()
+    proto_cb_2 = next(c for c in at.checkbox if c.key and c.key.startswith('batch_phys_proto_'))
+    assert proto_cb_2.key != key_1
+    assert proto_cb_2.value is False
+
+    # Switching date must produce a brand-new unchecked guard key
+    proto_cb_2.check().run()
+    at.date_input(key='batch_phys_date').set_value(date(2026, 9, 10)).run()
+    proto_cb_3 = next(c for c in at.checkbox if c.key and c.key.startswith('batch_phys_proto_'))
+    assert proto_cb_3.key != proto_cb_2.key
+    assert proto_cb_3.value is False
+
+    # Switching test series must produce a brand-new unchecked guard key
+    proto_cb_3.check().run()
+    at.selectbox(key='batch_phys_series').select(('Countermovement Jump', 'cm')).run()
+    proto_cb_4 = next(c for c in at.checkbox if c.key and c.key.startswith('batch_phys_proto_'))
+    assert proto_cb_4.key != proto_cb_3.key
+    assert proto_cb_4.value is False
+
+
+def test_faselab_bridge_empty_rows_does_not_export_unfiltered_workspace(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.admin import reports_page
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+reports_page(st.session_state['w'], [])
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    dl = next(d for d in at.get('download_button') if d.key == 'dl_faselab_csv')
+    assert dl.disabled is True
+    assert any('no testing observations in the current filter scope' in c.value.lower() for c in at.caption)
+    # Ensure no workspace athlete IDs leaked into any FASE Lab protocol warning or download prompt
+    assert not at.warning
+
+
+def test_daily_load_quick_entry_srpe_partial_edit_and_gps_only_preserve():
+    from ui.operations import _build_batch_load_entry
+
+    day = date(2026, 9, 1)
+    existing = LoadEntry(
+        obs_date=day,
+        athlete_id='U15-01',
+        session_type='Training',
+        session_label='Main',
+        duration_min=60.0,
+        rpe=5.0,
+        srpe_au=300.0,
+        total_distance_m=5000.0,
+        hsr_distance_m=350.0,
+    )
+
+    # Partial edit: duration changed and RPE cleared -> stale srpe_au must be cleared
+    cleared_rpe = _build_batch_load_entry(day, 'U15-01', 'Training', 'Main', 45.0, None, 5000.0, existing)
+    assert cleared_rpe.srpe_au is None
+    assert cleared_rpe.duration_min == 45.0
+    assert cleared_rpe.rpe is None
+
+    # Partial edit: RPE changed and duration cleared -> stale srpe_au must be cleared
+    cleared_dur = _build_batch_load_entry(day, 'U15-01', 'Training', 'Main', None, 7.0, 5000.0, existing)
+    assert cleared_dur.srpe_au is None
+    assert cleared_dur.rpe == 7.0
+
+    # GPS-only edit where duration & RPE are unchanged -> existing srpe_au & hsr_distance_m preserved
+    gps_only = _build_batch_load_entry(day, 'U15-01', 'Training', 'Main', 60.0, 5.0, 6200.0, existing)
+    assert gps_only.srpe_au == 300.0
+    assert gps_only.total_distance_m == 6200.0
+    assert gps_only.hsr_distance_m == 350.0
+
+    # Manual-only srpe_au session with unchanged None/None on GPS edit -> preserves srpe_au
+    manual_srpe = LoadEntry(obs_date=day, athlete_id='U15-01', session_type='Training', session_label='Main', srpe_au=320.0, total_distance_m=4800.0)
+    gps_manual = _build_batch_load_entry(day, 'U15-01', 'Training', 'Main', None, None, 5100.0, manual_srpe)
+    assert gps_manual.srpe_au == 320.0
+    assert gps_manual.total_distance_m == 5100.0
+
+
+
 

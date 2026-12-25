@@ -1,6 +1,7 @@
 """Observation entry, batch station entry, roster editing, and SQLite workspace operations."""
 from dataclasses import replace
 from datetime import date
+import hashlib
 import math
 from pathlib import Path
 
@@ -82,6 +83,44 @@ def _opt_cell_float(value) -> float | None:
     if not math.isfinite(num):
         raise ValueError('Numeric grid values must be finite.')
     return num
+
+
+def _build_batch_load_entry(
+    wl_date: date,
+    aid: str,
+    sess_type: str,
+    sess_label: str,
+    dur: float | None,
+    rpe: float | None,
+    dist: float | None,
+    ex_load: LoadEntry | None,
+) -> LoadEntry:
+    if dur is not None and dur <= 0:
+        raise ValueError(f'{aid}: Duration must be greater than 0.')
+    if rpe is not None and not (0.0 <= rpe <= 10.0):
+        raise ValueError(f'{aid}: RPE must be between 0 and 10.')
+    if dist is not None and dist < 0.0:
+        raise ValueError(f'{aid}: Total distance must be non-negative.')
+    srpe = (dur * rpe) if (dur is not None and rpe is not None) else None
+    if ex_load is not None:
+        resolved_srpe = ex_load.srpe_au if (dur == ex_load.duration_min and rpe == ex_load.rpe) else srpe
+        return replace(
+            ex_load,
+            duration_min=dur,
+            rpe=rpe,
+            srpe_au=resolved_srpe,
+            total_distance_m=dist,
+        )
+    return LoadEntry(
+        obs_date=wl_date,
+        athlete_id=aid,
+        session_type=sess_type,
+        session_label=sess_label,
+        duration_min=dur,
+        rpe=rpe,
+        srpe_au=srpe,
+        total_distance_m=dist,
+    )
 
 
 def athletes_page(w: Workspace, rows):
@@ -370,7 +409,11 @@ def _station_batch_entry(w: Workspace) -> None:
                 'New / Edited Result': None,
             })
         grid_df = pd.DataFrame(grid_rows)
-        editor_key = f'batch_phys_grid_{squad_tag}_{batch_date.isoformat()}_{batch_series[0]}_{batch_series[1]}_{w.revision}'
+        guard_sig = hashlib.sha1(
+            f'{squad_tag}\0{batch_date.isoformat()}\0{batch_series[0]}\0{batch_series[1]}'.encode('utf-8')
+        ).hexdigest()[:10]
+        guard_suffix = f'{squad_tag}_{batch_date.isoformat()}_{guard_sig}_{w.revision}'
+        editor_key = f'batch_phys_grid_{guard_suffix}'
         edited = st.data_editor(
             grid_df,
             hide_index=True,
@@ -417,7 +460,7 @@ def _station_batch_entry(w: Workspace) -> None:
             preserve_confirmed = st.checkbox(
                 'All entries in this session follow the documented protocol',
                 value=False,
-                key=f'batch_phys_proto_{batch_series[0]}_{batch_series[1]}_{w.revision}',
+                key=f'batch_phys_proto_{guard_suffix}',
                 help='Required to preserve confirmed comparability status; leaving unchecked revokes confirmation until reviewed.',
             )
         overwrite = True
@@ -426,7 +469,7 @@ def _station_batch_entry(w: Workspace) -> None:
             overwrite = st.checkbox(
                 f'Confirm overwrite of {len(conflicts)} existing observation(s)',
                 value=False,
-                key=f'batch_phys_overwrite_{w.revision}',
+                key=f'batch_phys_overwrite_{guard_suffix}',
             )
         ack_range = True
         if range_warnings:
@@ -434,7 +477,7 @@ def _station_batch_entry(w: Workspace) -> None:
             ack_range = st.checkbox(
                 'I reviewed entries outside the configured review range.',
                 value=False,
-                key=f'batch_phys_range_{w.revision}',
+                key=f'batch_phys_range_{guard_suffix}',
             )
 
         save_disabled = bool(parse_errors or not pending_results or not overwrite or not ack_range)
@@ -507,33 +550,8 @@ def _station_batch_entry(w: Workspace) -> None:
                 rpe = _opt_cell_float(rec['RPE (0-10)'])
                 dist = _opt_cell_float(rec['Total Dist (m)'])
                 if any(v is not None for v in (dur, rpe, dist)):
-                    if dur is not None and dur <= 0:
-                        raise ValueError(f'{aid}: Duration must be greater than 0.')
-                    if rpe is not None and not (0.0 <= rpe <= 10.0):
-                        raise ValueError(f'{aid}: RPE must be between 0 and 10.')
-                    if dist is not None and dist < 0.0:
-                        raise ValueError(f'{aid}: Total distance must be non-negative.')
-                    srpe = (dur * rpe) if (dur is not None and rpe is not None) else None
                     ex_load = w.load_entries.get((wl_date, aid, sess_type, sess_label))
-                    if ex_load is not None:
-                        new_loads.append(replace(
-                            ex_load,
-                            duration_min=dur,
-                            rpe=rpe,
-                            srpe_au=srpe if srpe is not None else ex_load.srpe_au,
-                            total_distance_m=dist,
-                        ))
-                    else:
-                        new_loads.append(LoadEntry(
-                            obs_date=wl_date,
-                            athlete_id=aid,
-                            session_type=sess_type,
-                            session_label=sess_label,
-                            duration_min=dur,
-                            rpe=rpe,
-                            srpe_au=srpe,
-                            total_distance_m=dist,
-                        ))
+                    new_loads.append(_build_batch_load_entry(wl_date, aid, sess_type, sess_label, dur, rpe, dist, ex_load))
 
                 sleep_q = _opt_cell_float(rec['Sleep (1-5)'])
                 fatigue = _opt_cell_float(rec['Fatigue (1-5)'])
