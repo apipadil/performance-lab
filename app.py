@@ -48,38 +48,28 @@ def reset(demo: bool) -> None:
 
 
 def _render_workspace_mode_chrome(w: Workspace, data_page_obj) -> None:
-    """Render sidebar workspace mode badge, quick switcher link, and contextual top banner."""
+    """Render concise sidebar mode badge, quick switcher link, and compact top banner."""
     if w.mode == 'real_sample':
         st.sidebar.caption('PUBLIC OPEN DATASET · SOCCERMON CC BY 4.0')
-        st.sidebar.page_link(data_page_obj, label='Switch / Create Club SQLite DB', icon=':material/database:')
-        c_info, c_link = st.columns((4.3, 1.7), vertical_alignment='center')
-        c_info.info(
-            'Public Open Dataset · SoccerMon (CC BY 4.0, Zenodo DOI: 10.5281/zenodo.10033832) & '
-            'SkillCorner Open Data (A-League Men 2024/25) · Read-only descriptive sample.',
+        st.sidebar.page_link(data_page_obj, label='Create / Switch Club DB', icon=':material/database:')
+        st.info(
+            'Sample data aktif: **SoccerMon (CC BY 4.0)** & **SkillCorner A-League Men** (read-only). '
+            'Buka **Data & Workspaces** di sidebar untuk membuat database klub lokal kamu sendiri.',
             icon=':material/science:',
         )
-        with c_link:
-            page_link('data-management', label='Open Data & Workspaces', icon=':material/database:')
     elif w.demo:
         st.sidebar.caption('FICTIONAL DEMO')
-        st.sidebar.page_link(data_page_obj, label='Switch / Create Club SQLite DB', icon=':material/database:')
-        st.info('Fictional demo data · protocol equivalence is assumed for illustration only. Real data stays separate.', icon=':material/science:')
+        st.sidebar.page_link(data_page_obj, label='Create / Switch Club DB', icon=':material/database:')
+        st.info('Fictional demo data (read-only). Open **Data & Workspaces** to create a local club database.', icon=':material/science:')
     elif w.mode == 'local_db':
         db_file = Path(w.db_path).name if w.db_path else 'unsaved'
-        db_slug = Path(w.db_path).stem if w.db_path else 'unsaved'
         st.sidebar.caption(f'LOCAL CLUB DB · SQLITE · {db_file}')
-        st.sidebar.page_link(data_page_obj, label='Switch / Manage Workspaces', icon=':material/database:')
-        st.info(
-            f'LOCAL CLUB DB · SQLITE · {w.preferences.brand} ({db_file} · slug: {db_slug}) · Changes persist locally.',
-            icon=':material/database:',
-        )
+        st.sidebar.page_link(data_page_obj, label='Switch / Manage Club DB', icon=':material/database:')
+        st.info(f'LOCAL CLUB DB · SQLITE · {w.preferences.brand} ({db_file}) · Auto-saved locally.', icon=':material/database:')
     else:
         st.sidebar.caption('LOCAL SESSION · IN MEMORY')
-        st.sidebar.page_link(data_page_obj, label='Switch / Create Club SQLite DB', icon=':material/database:')
-        st.info(
-            'LOCAL SESSION · IN MEMORY (tab-only; not persisted to SQLite). Open Data & Workspaces to save or create a club database.',
-            icon=':material/memory:',
-        )
+        st.sidebar.page_link(data_page_obj, label='Create / Switch Club DB', icon=':material/database:')
+        st.caption('LOCAL SESSION · IN MEMORY (not persisted to disk). Open Data & Workspaces to save as a club SQLite DB.')
 
 
 def main() -> None:

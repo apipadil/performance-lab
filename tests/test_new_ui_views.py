@@ -540,6 +540,10 @@ reports_page(w, rows)
     assert 'Download 1-Page Player IDP PDF' in dl_labels
     assert 'Download Squad Batch IDP (.zip)' in dl_labels
     assert 'Download FASE Lab Coach Lab Bridge (.csv)' in dl_labels
+    # Real player names are enabled by default in the local club UI
+    assert next(c for c in at.checkbox if c.key == 'idp_inc_identity').value is True
+    assert next(c for c in at.checkbox if c.key == 'batch_idp_identity').value is True
+    assert next(c for c in at.checkbox if c.key == 'faselab_real_names').value is True
 
 
 def test_read_only_real_sample_blocks_write_forms():

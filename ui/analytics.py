@@ -17,7 +17,7 @@ from core.statistics import (METHODOLOGY, cohen_dz, common_date_pairs, describe,
                              signal_to_noise, smallest_worthwhile_change, spearman_rho, test_retest_reliability,
                              z_score)
 from core.workload import compute_workload_series, flagged_athlete_ids, injury_summary, squad_availability_summary
-from ui.common import COLORS, bar_figure, chart, hero, label, metrics, page_link, pretty, records, series_selection, table, trend
+from ui.common import COLORS, athlete_name, bar_figure, chart, hero, label, metrics, page_link, pretty, records, series_selection, table, trend
 
 
 def _activity(rows, key):
@@ -185,21 +185,21 @@ def overview(w, rows):
     key, values = series_selection(rows, 'overview_series', w)
     definition, confirmed = _status(w, key)
     with st.container(border=True):
-        trend(values, 'overview_trend', confirmed=confirmed)
+        trend(values, 'overview_trend', confirmed=confirmed, w=w)
     if confirmed and (w.demo or st.checkbox('The scoped athletes form a comparable distribution for this test and unit.')):
         st.caption('Distribution: one latest result per athlete. Confirm population comparability before interpreting.')
         _distribution(values, 'overview_distribution')
     with st.expander('Personal best records in scope', expanded=bool(bests)):
         if bests:
-            table(pd.DataFrame(bests, columns=['Athlete ID', 'Test', 'Unit', 'Best', 'Date']))
+            table(pd.DataFrame([(athlete_name(w, a), t, u, v, d_) for a, t, u, v, d_ in bests], columns=['Athlete', 'Test', 'Unit', 'Best', 'Date']))
         else:
             st.caption('No confirmed directional definitions in scope.')
     c1, c2 = st.columns(2)
     with c1:
         st.subheader('Recent testing sessions', anchor=False)
         counts = Counter((row.date, row.athlete_id) for row in rows)
-        view = [(day.isoformat(), athlete, counts[day, athlete]) for day, athlete in sorted(counts, reverse=True)[:12]]
-        table(pd.DataFrame(view, columns=['Date', 'Athlete ID', 'Observations']))
+        view = [(day.isoformat(), athlete_name(w, athlete), counts[day, athlete]) for day, athlete in sorted(counts, reverse=True)[:12]]
+        table(pd.DataFrame(view, columns=['Date', 'Athlete', 'Observations']))
     with c2:
         st.subheader('Recorded teams', anchor=False)
         teams = Counter((w.athletes.get(athlete) or Athlete(athlete)).team or 'Unassigned' for athlete in {r.athlete_id for r in rows})
@@ -210,8 +210,8 @@ def overview(w, rows):
 
 
 def _longitudinal(w, rows):
-    ids = sorted({r.athlete_id for r in rows})
-    subject = st.selectbox('Athlete ID', ids)
+    ids = sorted({r.athlete_id for r in rows}, key=lambda aid: athlete_name(w, aid))
+    subject = st.selectbox('Player', ids, format_func=lambda aid: athlete_name(w, aid))
     key, selected = series_selection([r for r in rows if r.athlete_id == subject], 'long_series', w)
     definition, confirmed = _status(w, key)
     c_opt1, c_opt2 = st.columns(2)
@@ -256,7 +256,7 @@ def _compare(w, rows):
         st.info('Selected cohort has no matching observations.')
         return
     latest, _ = _latest_frame(selected)
-    athlete_ids = st.multiselect('Athletes to show', list(latest), default=list(latest)[:2])
+    athlete_ids = st.multiselect('Athletes to show', list(latest), default=list(latest)[:2], format_func=lambda aid: athlete_name(w, aid))
     if not athlete_ids:
         st.info('Select one or more athletes.')
         return
@@ -307,7 +307,7 @@ def _profile(w, rows):
         return
     if not st.checkbox('I confirm the complete-case cohort is comparable for all chosen tests.'):
         return
-    subjects = st.multiselect('Athletes on radar', ids, default=ids[:1], max_selections=6)
+    subjects = st.multiselect('Athletes on radar', ids, default=ids[:1], max_selections=6, format_func=lambda aid: athlete_name(w, aid))
     labels, result, fig = [label(key) for key in keys], [], go.Figure()
     for athlete in subjects:
         scores = []

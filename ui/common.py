@@ -18,6 +18,16 @@ def label(key: tuple[str, str]) -> str:
     return f'{key[0]} · {key[1]}'
 
 
+def athlete_name(w: Workspace | None, athlete_id: str) -> str:
+    """Return the athlete's real name when recorded, falling back to athlete_id."""
+    if w is None:
+        return athlete_id
+    profile = w.athletes.get(athlete_id)
+    if profile and profile.name.strip():
+        return profile.name.strip()
+    return athlete_id
+
+
 def pretty(value, decimals=2):
     if value is None:
         return '—'
@@ -28,8 +38,11 @@ def table(data, **kwargs):
     st.dataframe(data, hide_index=True, width='stretch', **kwargs)
 
 
-def records(rows):
-    table(frame(rows), column_config={'date': 'Date', 'athlete_id': 'Athlete ID', 'test': 'Test', 'value': 'Result', 'unit': 'Unit'})
+def records(rows, w: Workspace | None = None):
+    data = frame(rows)
+    if w is not None and not data.empty:
+        data['athlete_id'] = data['athlete_id'].map(lambda aid: athlete_name(w, aid))
+    table(data, column_config={'date': 'Date', 'athlete_id': 'Athlete' if w is not None else 'Athlete ID', 'test': 'Test', 'value': 'Result', 'unit': 'Unit'})
 
 
 def metrics(pairs):
@@ -73,7 +86,7 @@ def chart(fig, key, height=340):
     st.plotly_chart(fig, key=key, width='stretch', config={'displaylogo': False, 'scrollZoom': False})
 
 
-def trend(rows, key, *, confirmed=False, mdc: float | None = None, baseline: float | None = None, show_ewma: bool = False):
+def trend(rows, key, *, confirmed=False, mdc: float | None = None, baseline: float | None = None, show_ewma: bool = False, w: Workspace | None = None):
     from core.statistics import ewma
 
     data = frame(rows)
@@ -81,8 +94,12 @@ def trend(rows, key, *, confirmed=False, mdc: float | None = None, baseline: flo
     units = data['unit'].unique()
     if len(units) != 1 or data['test'].nunique() != 1:
         raise ValueError('Choose one test and unit per chart.')
-    fig = (px.line(data, x='date', y='value', color='athlete_id', markers=True, color_discrete_sequence=COLORS)
-           if confirmed else px.scatter(data, x='date', y='value', color='athlete_id', color_discrete_sequence=COLORS))
+    color_col = 'athlete_id'
+    if w is not None:
+        data['athlete_display'] = data['athlete_id'].map(lambda aid: athlete_name(w, aid))
+        color_col = 'athlete_display'
+    fig = (px.line(data, x='date', y='value', color=color_col, markers=True, color_discrete_sequence=COLORS)
+           if confirmed else px.scatter(data, x='date', y='value', color=color_col, color_discrete_sequence=COLORS))
     if confirmed and mdc is not None and baseline is not None:
         fig.add_hrect(
             y0=baseline - mdc, y1=baseline + mdc,
@@ -133,7 +150,7 @@ def shared_filters(w: Workspace):
             if cleaned_gs != list(st.session_state['global_squads']):
                 st.session_state['global_squads'] = cleaned_gs
         squads = st.multiselect('Filter squads / teams', squad_options, key='global_squads')
-        athletes = st.multiselect('Filter athlete IDs', w.ids(), key='global_athletes')
+        athletes = st.multiselect('Filter athletes', w.ids(), format_func=lambda aid: athlete_name(w, aid), key='global_athletes')
         categories = st.multiselect('Filter categories', options(w.catalog[row.series].category for row in data), key='global_categories')
         tests = st.multiselect('Filter tests', options(row.test for row in data), key='global_tests')
         units = st.multiselect('Filter units', options(row.unit for row in data), key='global_units')

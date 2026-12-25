@@ -29,7 +29,7 @@ from core.workload import (
     injury_summary,
     squad_availability_summary,
 )
-from ui.common import COLORS, bar_figure, chart, hero, metrics, persist_if_local, pretty, table
+from ui.common import COLORS, athlete_name, bar_figure, chart, hero, metrics, persist_if_local, pretty, table
 
 _LOAD_METRIC_OPTIONS: dict[str, tuple[str, str]] = {
     'srpe_au': ('sRPE (AU)', 'AU'),
@@ -222,7 +222,7 @@ def _render_squad_acwr(
             if pt.ewma_acwr is not None:
                 bar_rows.append(
                     {
-                        'athlete_id': aid,
+                        'athlete_id': athlete_name(w, aid),
                         'squad': _squad_label(w, aid),
                         'ewma_acwr': pt.ewma_acwr,
                         'uncoupled_acwr': pt.uncoupled_acwr,
@@ -237,7 +237,7 @@ def _render_squad_acwr(
             flag_parts.append(f'{summary.missing_metric_days} missing-metric day(s)')
         table_rows.append(
             {
-                'Athlete': aid,
+                'Athlete': athlete_name(w, aid),
                 'Squad': _squad_label(w, aid),
                 'Status': status_text,
                 'Availability': avail_text,
@@ -395,8 +395,8 @@ def _render_individual_timeline(
     if not athlete_ids:
         st.info('No athletes in scope.')
         return
-    ordered_ids = sorted(athlete_ids, key=lambda aid: (aid not in summaries, aid))
-    subject = st.selectbox('Athlete ID', ordered_ids, key='wl_indiv_athlete')
+    ordered_ids = sorted(athlete_ids, key=lambda aid: (aid not in summaries, athlete_name(w, aid)))
+    subject = st.selectbox('Player', ordered_ids, format_func=lambda aid: athlete_name(w, aid), key='wl_indiv_athlete')
     summary = summaries.get(subject)
     if summary is None or not summary.series:
         st.info(f'No daily load entries found for {subject} on or before {as_of.isoformat()} ({metric_label}).')
@@ -599,7 +599,7 @@ def _render_wellness_tab(w: Workspace, athlete_ids: list[str], cfg: LoadThreshol
         if drops > 0:
             total_drop_athletes += 1
         row_dict: dict = {
-            'Athlete': aid,
+            'Athlete': athlete_name(w, aid),
             'Squad': _squad_label(w, aid),
             'Latest Date': latest_date.isoformat(),
         }
@@ -642,8 +642,8 @@ def _render_wellness_tab(w: Workspace, athlete_ids: list[str], cfg: LoadThreshol
 
         table(df.style.apply(_highlight_drops, axis=None))
 
-    well_ids = sorted(by_athlete_z)
-    subject = st.selectbox('Wellness athlete trend', well_ids, key='wl_well_athlete')
+    well_ids = sorted(by_athlete_z, key=lambda aid: athlete_name(w, aid))
+    subject = st.selectbox('Player wellness trend', well_ids, format_func=lambda aid: athlete_name(w, aid), key='wl_well_athlete')
     chosen_subs = st.multiselect(
         'Subscales',
         list(WELLNESS_SUBSCALES),
@@ -776,7 +776,7 @@ def _render_bilateral_tab(w: Workspace, rows: list[Result], athlete_ids: list[st
         )
         table_rows.append(
             {
-                'Athlete': aid,
+                'Athlete': athlete_name(w, aid),
                 'Squad': _squad_label(w, aid),
                 'Date': pt.obs_date.isoformat(),
                 f'Left ({pair.unit})': round(pt.left_value, d),
@@ -789,8 +789,8 @@ def _render_bilateral_tab(w: Workspace, rows: list[Result], athlete_ids: list[st
         )
     table(pd.DataFrame(table_rows))
 
-    bilat_ids = sorted(latest_by_athlete)
-    subject = st.selectbox('Athlete asymmetry trend', bilat_ids, key='wl_bilat_athlete')
+    bilat_ids = sorted(latest_by_athlete, key=lambda aid: athlete_name(w, aid))
+    subject = st.selectbox('Player asymmetry trend', bilat_ids, format_func=lambda aid: athlete_name(w, aid), key='wl_bilat_athlete')
     sub_pts = [p for p in points if p.athlete_id == subject]
     fig = go.Figure()
     fig.add_trace(
@@ -865,7 +865,7 @@ def _render_availability_and_injury_tab(
                 pd.DataFrame(
                     [
                         {
-                            'Athlete': r.athlete_id,
+                            'Athlete': athlete_name(w, r.athlete_id),
                             'Squad': _squad_label(w, r.athlete_id),
                             'Status': r.status,
                             'Source': r.source,
@@ -888,7 +888,7 @@ def _render_availability_and_injury_tab(
                 [
                     {
                         'Episode ID': r['episode_id'],
-                        'Athlete': r['athlete_id'],
+                        'Athlete': athlete_name(w, r['athlete_id']),
                         'Status': r['status'],
                         'Onset': r['onset_date'].isoformat(),
                         'RTT': r['rtt_date'].isoformat() if r['rtt_date'] else '—',
@@ -929,7 +929,7 @@ def _render_availability_and_injury_tab(
             with st.container(border=True):
                 st.markdown('**Add / Update Daily Availability**')
                 with st.form('wl_avail_form', clear_on_submit=False):
-                    a_id = st.selectbox('Athlete ID', form_athletes, key='wl_avail_athlete')
+                    a_id = st.selectbox('Player', form_athletes, format_func=lambda aid: athlete_name(w, aid), key='wl_avail_athlete')
                     a_date = st.date_input('Date', value=as_of, key='wl_avail_date')
                     a_status = st.selectbox('Status', list(AVAILABILITY_STATUSES), key='wl_avail_status')
                     a_notes = st.text_input('Internal note (excluded from exports)', key='wl_avail_notes')
@@ -949,7 +949,7 @@ def _render_availability_and_injury_tab(
             with st.container(border=True):
                 st.markdown('**Log New Injury Episode**')
                 with st.form('wl_inj_new_form', clear_on_submit=False):
-                    i_id = st.selectbox('Athlete ID', form_athletes, key='wl_inj_athlete')
+                    i_id = st.selectbox('Player', form_athletes, format_func=lambda aid: athlete_name(w, aid), key='wl_inj_athlete')
                     i_onset = st.date_input('Onset date', value=as_of, key='wl_inj_onset')
                     c_r1, c_r2 = st.columns(2)
                     has_rtt = c_r1.checkbox('Set RTT date', value=False, key='wl_inj_has_rtt')
@@ -1001,7 +1001,7 @@ def _render_availability_and_injury_tab(
                 edit_id = st.selectbox(
                     'Episode',
                     ep_ids,
-                    format_func=lambda k: f'{k} · {w.injury_episodes[k].athlete_id} ({w.injury_episodes[k].onset_date.isoformat()})',
+                    format_func=lambda k: f'{k} · {athlete_name(w, w.injury_episodes[k].athlete_id)} ({w.injury_episodes[k].onset_date.isoformat()})',
                     key='wl_inj_edit_id',
                 )
                 ep = w.injury_episodes[edit_id]

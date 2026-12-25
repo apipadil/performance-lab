@@ -33,7 +33,7 @@ from core.statistics import (
 from reports.exporters import FORMATS, export
 from reports.idp import build_idp_pdf, build_squad_batch_zip, export_faselab_coach_lab_csv
 from reports.model import KINDS, make_report
-from ui.common import hero, is_read_only, label, metrics, page_link, persist_if_local, pretty, records, table
+from ui.common import athlete_name, hero, is_read_only, label, metrics, page_link, persist_if_local, pretty, records, table
 
 
 def _parse_float(value):
@@ -545,26 +545,22 @@ def _squads_with_members(w) -> list[str]:
     return names
 
 
-def _idp_and_bridge_section(w, rows) -> None:
+def _idp_tab(w) -> None:
     known_ids = _known_athlete_ids(w)
     if not known_ids:
+        st.info('No athletes in workspace yet. Add athletes or import data to generate Player IDPs.')
         return
     prefix = 'fictional-demo-' if w.demo else ''
-    st.divider()
-    st.subheader('Club Deliverables: Player IDP, Squad Batch (.zip) & FASE Lab Bridge', anchor=False)
-    st.info(
-        'Privacy boundary: raw date of birth, biological sex, parental heights, and free-text notes are NEVER '
-        'included in 1-Page Player IDP PDFs, Squad Batch ZIP archives, or FASE Lab CSV exports.'
-    )
+    st.caption('Real player names & squads are shown by default for local club use. Raw DOB, sex, parental heights, and private notes are never exported.')
 
-    with st.container(border=True):
+    c_left, c_right = st.columns(2)
+    with c_left.container(border=True):
         st.markdown('**1-Page Player IDP (PDF)**')
-        st.caption('Single-page A4 report covering testing progression vs MDC95, bilateral asymmetry, optional maturation/bio-band, and optional 28-day load & availability.')
-        idp_aid = st.selectbox('IDP athlete ID', known_ids, key='idp_athlete_id')
-        c1, c2, c3 = st.columns(3)
-        inc_id = c1.checkbox('Include athlete identity', value=False, key='idp_inc_identity')
-        inc_mat = c2.checkbox('Include maturation summary', value=True, key='idp_inc_maturation')
-        inc_wl = c3.checkbox('Include 28-day load & availability', value=True, key='idp_inc_workload')
+        st.caption('Single-page A4 brief: testing progress vs MDC95, asymmetry, maturation (if academy), and 28-day load/availability.')
+        idp_aid = st.selectbox('Player', known_ids, format_func=lambda aid: athlete_name(w, aid), key='idp_athlete_id')
+        inc_id = st.checkbox('Show player name & squad', value=True, key='idp_inc_identity')
+        inc_mat = st.checkbox('Include maturation summary', value=True, key='idp_inc_maturation')
+        inc_wl = st.checkbox('Include 28-day load & availability', value=True, key='idp_inc_workload')
         idp_key = (w.revision, idp_aid, inc_id, inc_mat, inc_wl)
         if st.button('Prepare 1-Page Player IDP PDF', type='primary', key='btn_prep_idp'):
             with st.spinner('Rendering 1-page Player IDP PDF locally…'):
@@ -590,16 +586,15 @@ def _idp_and_bridge_section(w, rows) -> None:
                 key='dl_idp_pdf',
             )
 
-    with st.container(border=True):
-        st.markdown('**Squad Batch IDP (.zip)**')
-        st.caption('Bundles one 1-page Player IDP PDF per athlete in the selected squad plus a squad_summary.xlsx workbook.')
+    with c_right.container(border=True):
+        st.markdown('**Squad Batch Pack (.zip)**')
+        st.caption('Generates a 1-page PDF for every player in the squad plus a `squad_summary.xlsx` overview.')
         squad_names = _squads_with_members(w)
         if squad_names:
-            batch_squad = st.selectbox('Squad for batch IDP', squad_names, key='batch_idp_squad')
-            b1, b2, b3 = st.columns(3)
-            b_id = b1.checkbox('Include athlete identity', value=False, key='batch_idp_identity')
-            b_mat = b2.checkbox('Include maturation summary', value=True, key='batch_idp_maturation')
-            b_wl = b3.checkbox('Include 28-day load & availability', value=True, key='batch_idp_workload')
+            batch_squad = st.selectbox('Squad', squad_names, key='batch_idp_squad')
+            b_id = st.checkbox('Show player names & squad', value=True, key='batch_idp_identity')
+            b_mat = st.checkbox('Include maturation summary', value=True, key='batch_idp_maturation')
+            b_wl = st.checkbox('Include 28-day load & availability', value=True, key='batch_idp_workload')
             batch_key = (w.revision, batch_squad, b_id, b_mat, b_wl)
             if st.button('Prepare Squad Batch IDP (.zip)', type='primary', key='btn_prep_batch_idp'):
                 with st.spinner('Generating Squad Batch IDP archive locally…'):
@@ -626,18 +621,19 @@ def _idp_and_bridge_section(w, rows) -> None:
                     key='dl_batch_idp_zip',
                 )
         else:
-            st.caption('Assign athletes to a squad or team in Athletes & Squads to generate a Squad Batch IDP archive.')
+            st.caption('Assign players to a squad in Athletes & Squads to generate a Squad Batch archive.')
 
+
+def _faselab_tab(w, rows) -> None:
+    prefix = 'fictional-demo-' if w.demo else ''
     with st.container(border=True):
         st.markdown('**FASE Lab Coach Lab Bridge (.csv)**')
-        st.caption('Exports latest paired NordBord Hamstring (Left/Right N, asymmetry %) and Countermovement Jump (cm) in FASE Lab Coach Lab schema. Defaults to anonymized athlete_id.')
+        st.caption('Exports latest paired NordBord Hamstring (Left/Right N, asymmetry %) and CMJ (cm) ready to drop into FASE Lab Coach Lab.')
         use_real_names = st.checkbox(
-            'Export real athlete names instead of anonymized athlete_id (opt-in)',
-            value=False,
+            'Use real player names (uncheck to anonymize as athlete_id)',
+            value=True,
             key='faselab_real_names',
         )
-        if use_real_names:
-            st.warning('Real athlete names will be written to the player_name column. Keep this export strictly local and private.')
         scoped_ids = {r.athlete_id for r in rows}
         faselab_bytes, proto_warnings = export_faselab_coach_lab_csv(
             w,
@@ -662,113 +658,120 @@ def _idp_and_bridge_section(w, rows) -> None:
         )
 
 
-def reports_page(w, rows):
-    hero('Reporting center', 'DELIVERABLES', 'Build in-memory testing reports, 1-page Player IDPs, Squad Batch archives, and FASE Lab exports.')
+def _classic_reports_tab(w, rows) -> None:
     if not rows:
-        st.info('No observations available for a report. Adjust filters or add data.')
-    else:
-        kind = st.selectbox('Report type', KINDS)
-        pairs = None
-        scoped_rows = list(rows)
-        if kind == 'Individual athlete':
-            athlete = st.selectbox('Report athlete ID', sorted({r.athlete_id for r in scoped_rows}))
-            scoped_rows = [row for row in scoped_rows if row.athlete_id == athlete]
-        elif kind == 'Team snapshot':
-            teams = sorted({p.team for p in w.athletes.values() if p.team})
-            if not teams:
-                st.info('Assign at least one team in the athlete directory.')
-                scoped_rows = []
-            else:
-                team = st.selectbox('Report team', teams)
-                scoped_rows = [row for row in scoped_rows if (profile := w.athletes.get(row.athlete_id)) and profile.team == team]
-                if not st.checkbox('I confirm these athletes form a comparable team population.', value=w.demo):
-                    st.info('Confirm the team population to prepare pooled statistics.')
-                    scoped_rows = []
-        if scoped_rows:
-            groups = split_series(scoped_rows)
-            can_render = True
-            if kind in ('Pre/post comparison', 'Longitudinal performance'):
-                key = st.selectbox('Report test and unit', list(groups), format_func=label)
-                scoped_rows = groups[key]
-                groups = {key: scoped_rows}
-                if kind == 'Pre/post comparison':
-                    items = sorted({row.date for row in scoped_rows})
-                    if len(items) < 2:
-                        st.info('At least two dates in scope are required to select a pre/post pair.')
-                        can_render = False
-                    else:
-                        a, b = st.columns(2)
-                        pre = a.selectbox('Report pre date', items)
-                        post = b.selectbox('Report post date', items, index=len(items) - 1)
-                        pairs = pre, post
-            if can_render:
-                chart_key = st.selectbox('Report chart metric', list(groups), format_func=label, help='The printable chart uses exactly one test and unit.')
-                include = st.checkbox('Include optional name, sport, team and position', help='Date of birth, sex, body size and notes are never included.')
-                format_label = st.selectbox('Export format', [fmt.upper() for fmt in FORMATS])
-                fmt = format_label.lower()
-                metrics([('Rows in scope', len(scoped_rows)), ('Athlete IDs in scope', len({row.athlete_id for row in scoped_rows}))])
-                st.caption('PDF, DOCX and PPTX show excerpts when tables are large. XLSX retains all filtered observations. Pre/post retains only athletes measured on both selected days.')
-                with st.expander('Preview observation scope'):
-                    records(scoped_rows[:100])
-                key = (w.revision, kind, pairs, chart_key, include, fmt, tuple(row.key for row in scoped_rows))
-                last = st.session_state.get('rendered_report')
-                if last is not None and last[0] != key:
-                    del st.session_state['rendered_report']
-                if st.button(f'Prepare {format_label}', type='primary'):
-                    with st.spinner(f'Preparing {format_label} locally…'):
-                        try:
-                            report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
-                            st.session_state['rendered_report'] = key, export(report, fmt), len(report.rows)
-                        except ValueError as error:
-                            st.error(str(error))
-                generated = st.session_state.get('rendered_report')
-                if generated and generated[0] == key:
-                    st.success(f'Report ready · {generated[2]:,} filtered observations.')
-                    prefix = 'fictional-demo-' if w.demo else ''
-                    st.download_button(f'Download {format_label}', generated[1], f'{prefix}performance-report.{fmt}', FORMATS[fmt], on_click='ignore')
-
-                st.divider()
-                with st.expander('Editorial motion video & design kit (MP4 · Blender 3D · Canva)', expanded=False):
-                    from reports.video import ASPECTS, THEMES, VideoSpec, render_video_bytes
-                    from video_studio.design_bridge import export_design_kit_zip
-
-                    st.caption('Generate a broadcast-style motion-graphics MP4 (zero AI artifacts, zero emoji clutter) or export a Canva Bulk Create / Blender 3D / DaVinci / Remotion Design Kit (.zip).')
-                    vc1, vc2, vc3 = st.columns(3)
-                    aspect = vc1.selectbox('Video aspect', list(ASPECTS), format_func=lambda a: '16:9 Broadcast (1920×1080)' if a == '16:9' else '9:16 Vertical (1080×1920)', key='vid_aspect')
-                    theme = vc2.selectbox('Editorial theme', list(THEMES), format_func=str.title, key='vid_theme')
-                    include_audio = vc3.checkbox('Subtle studio audio bed', value=True, key='vid_audio')
-                    b1, b2 = st.columns(2)
-                    v_key = (w.revision, kind, pairs, chart_key, include, aspect, theme, include_audio, tuple(row.key for row in scoped_rows))
-                    if b1.button('Render editorial MP4', type='primary', key='btn_render_mp4'):
-                        with st.spinner('Rendering broadcast frames and encoding H.264 MP4 locally…'):
-                            try:
-                                report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
-                                mp4 = render_video_bytes(report, VideoSpec(aspect=aspect, theme=theme, include_audio=include_audio))
-                                st.session_state['rendered_video'] = v_key, mp4
-                            except (ValueError, RuntimeError) as error:
-                                st.error(str(error))
-                    if b2.button('Prepare Canva / Blender Design Kit (.zip)', key='btn_design_kit'):
-                        with st.spinner('Packaging Canva Bulk Create CSV, transparent 2× PNG, SVG, and Blender/Remotion spec…'):
-                            try:
-                                report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
-                                kit = export_design_kit_zip(report, theme=theme)
-                                st.session_state['rendered_kit'] = v_key, kit
-                            except ValueError as error:
-                                st.error(str(error))
-
-                    vid_ready = st.session_state.get('rendered_video')
-                    if vid_ready and vid_ready[0] == v_key:
-                        prefix = 'fictional-demo-' if w.demo else ''
-                        st.video(vid_ready[1])
-                        st.download_button('Download Broadcast MP4', vid_ready[1], f'{prefix}performance-video-{aspect.replace(":", "x")}.mp4', 'video/mp4', on_click='ignore')
-                    kit_ready = st.session_state.get('rendered_kit')
-                    if kit_ready and kit_ready[0] == v_key:
-                        prefix = 'fictional-demo-' if w.demo else ''
-                        st.download_button('Download Design Kit (.zip)', kit_ready[1], f'{prefix}performance-design-kit.zip', 'application/zip', on_click='ignore')
+        st.info('No testing observations in scope for classic reports. Adjust filters or add data.')
+        return
+    kind = st.selectbox('Report type', KINDS)
+    pairs = None
+    scoped_rows = list(rows)
+    if kind == 'Individual athlete':
+        athlete = st.selectbox('Player', sorted({r.athlete_id for r in scoped_rows}), format_func=lambda aid: athlete_name(w, aid))
+        scoped_rows = [row for row in scoped_rows if row.athlete_id == athlete]
+    elif kind == 'Team snapshot':
+        teams = sorted({p.team for p in w.athletes.values() if p.team})
+        if not teams:
+            st.info('Assign at least one team in the athlete directory.')
+            scoped_rows = []
         else:
-            st.info('No records match the report scope.')
+            team = st.selectbox('Report team', teams)
+            scoped_rows = [row for row in scoped_rows if (profile := w.athletes.get(row.athlete_id)) and profile.team == team]
+            if not st.checkbox('I confirm these athletes form a comparable team population.', value=w.demo):
+                st.info('Confirm the team population to prepare pooled statistics.')
+                scoped_rows = []
+    if not scoped_rows:
+        st.info('No records match the report scope.')
+        return
+    groups = split_series(scoped_rows)
+    can_render = True
+    if kind in ('Pre/post comparison', 'Longitudinal performance'):
+        key = st.selectbox('Report test and unit', list(groups), format_func=label)
+        scoped_rows = groups[key]
+        groups = {key: scoped_rows}
+        if kind == 'Pre/post comparison':
+            items = sorted({row.date for row in scoped_rows})
+            if len(items) < 2:
+                st.info('At least two dates in scope are required to select a pre/post pair.')
+                can_render = False
+            else:
+                a, b = st.columns(2)
+                pre = a.selectbox('Report pre date', items)
+                post = b.selectbox('Report post date', items, index=len(items) - 1)
+                pairs = pre, post
+    if not can_render:
+        return
+    chart_key = st.selectbox('Report chart metric', list(groups), format_func=label, help='The printable chart uses exactly one test and unit.')
+    include = st.checkbox('Include player name, sport, team and position', value=True, help='Date of birth, sex, body size and notes are never included.')
+    format_label = st.selectbox('Export format', [fmt.upper() for fmt in FORMATS])
+    fmt = format_label.lower()
+    metrics([('Rows in scope', len(scoped_rows)), ('Players in scope', len({row.athlete_id for row in scoped_rows}))])
+    with st.expander('Preview observation scope'):
+        records(scoped_rows[:100], w=w)
+    key = (w.revision, kind, pairs, chart_key, include, fmt, tuple(row.key for row in scoped_rows))
+    last = st.session_state.get('rendered_report')
+    if last is not None and last[0] != key:
+        del st.session_state['rendered_report']
+    if st.button(f'Prepare {format_label}', type='primary'):
+        with st.spinner(f'Preparing {format_label} locally…'):
+            try:
+                report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
+                st.session_state['rendered_report'] = key, export(report, fmt), len(report.rows)
+            except ValueError as error:
+                st.error(str(error))
+    generated = st.session_state.get('rendered_report')
+    if generated and generated[0] == key:
+        st.success(f'Report ready · {generated[2]:,} filtered observations.')
+        prefix = 'fictional-demo-' if w.demo else ''
+        st.download_button(f'Download {format_label}', generated[1], f'{prefix}performance-report.{fmt}', FORMATS[fmt], on_click='ignore')
 
-    _idp_and_bridge_section(w, rows)
+    with st.expander('Editorial motion video & design kit (MP4 · Blender 3D · Canva)', expanded=False):
+        from reports.video import ASPECTS, THEMES, VideoSpec, render_video_bytes
+        from video_studio.design_bridge import export_design_kit_zip
+
+        st.caption('Generate a local broadcast MP4 or Canva / Blender / DaVinci Design Kit (.zip).')
+        vc1, vc2, vc3 = st.columns(3)
+        aspect = vc1.selectbox('Video aspect', list(ASPECTS), format_func=lambda a: '16:9 Broadcast (1920×1080)' if a == '16:9' else '9:16 Vertical (1080×1920)', key='vid_aspect')
+        theme = vc2.selectbox('Editorial theme', list(THEMES), format_func=str.title, key='vid_theme')
+        include_audio = vc3.checkbox('Subtle studio audio bed', value=True, key='vid_audio')
+        b1, b2 = st.columns(2)
+        v_key = (w.revision, kind, pairs, chart_key, include, aspect, theme, include_audio, tuple(row.key for row in scoped_rows))
+        if b1.button('Render editorial MP4', type='primary', key='btn_render_mp4'):
+            with st.spinner('Rendering broadcast frames and encoding H.264 MP4 locally…'):
+                try:
+                    report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
+                    mp4 = render_video_bytes(report, VideoSpec(aspect=aspect, theme=theme, include_audio=include_audio))
+                    st.session_state['rendered_video'] = v_key, mp4
+                except (ValueError, RuntimeError) as error:
+                    st.error(str(error))
+        if b2.button('Prepare Canva / Blender Design Kit (.zip)', key='btn_design_kit'):
+            with st.spinner('Packaging Canva Bulk Create CSV, transparent 2× PNG, SVG, and Blender/Remotion spec…'):
+                try:
+                    report = make_report(scoped_rows, w, kind, include_metadata=include, pre_post=pairs, chart_series=chart_key)
+                    kit = export_design_kit_zip(report, theme=theme)
+                    st.session_state['rendered_kit'] = v_key, kit
+                except ValueError as error:
+                    st.error(str(error))
+
+        vid_ready = st.session_state.get('rendered_video')
+        if vid_ready and vid_ready[0] == v_key:
+            prefix = 'fictional-demo-' if w.demo else ''
+            st.video(vid_ready[1])
+            st.download_button('Download Broadcast MP4', vid_ready[1], f'{prefix}performance-video-{aspect.replace(":", "x")}.mp4', 'video/mp4', on_click='ignore')
+        kit_ready = st.session_state.get('rendered_kit')
+        if kit_ready and kit_ready[0] == v_key:
+            prefix = 'fictional-demo-' if w.demo else ''
+            st.download_button('Download Design Kit (.zip)', kit_ready[1], f'{prefix}performance-design-kit.zip', 'application/zip', on_click='ignore')
+
+
+def reports_page(w, rows):
+    hero('Reporting center', 'DELIVERABLES', 'Generate 1-page Player IDPs, Squad Batch packs, classic reports, and FASE Lab exports.')
+    tabs = st.tabs(['Player IDP & Squad Pack', 'FASE Lab Bridge (.csv)', 'Classic Reports & Video'])
+    with tabs[0]:
+        _idp_tab(w)
+    with tabs[1]:
+        _faselab_tab(w, rows)
+    with tabs[2]:
+        _classic_reports_tab(w, rows)
 
 
 def about():

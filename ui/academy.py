@@ -16,7 +16,7 @@ from core.academy import (
 from core.catalog import Athlete, Squad, comparable
 from core.data import Result, Workspace
 from core.statistics import describe, latest_per_athlete, percentile
-from ui.common import bar_figure, chart, hero, label, metrics, pretty, table
+from ui.common import athlete_name, bar_figure, chart, hero, label, metrics, pretty, table
 
 _NON_DIAGNOSTIC_CAVEAT = (
     'Descriptive monitoring only (typical somatic SEE ≈ ±0.5 yr; Khamis–Roche 90% bounds ≈ ±5.3 cm boys / ±4.3 cm girls). '
@@ -72,9 +72,9 @@ def _render_growth_tab(
         return
 
     subject_id = st.selectbox(
-        'Athlete ID',
+        'Player',
         [a.athlete_id for a in squad_athletes],
-        format_func=lambda aid: f'{aid} · {w.athletes[aid].name}' if w.athletes[aid].name else aid,
+        format_func=lambda aid: athlete_name(w, aid),
         key='acad_growth_athlete',
     )
     athlete = w.athletes[subject_id]
@@ -399,7 +399,7 @@ def _render_biobanding_rae_tab(
                 pct = 100.0 - pct
             out.append(
                 {
-                    'Athlete': aid,
+                    'Athlete': athlete_name(w, aid),
                     'Bio-Band': band,
                     'Method': method,
                     'Maturation Status': 'Confirmed' if band_ok else 'Unconfirmed',
@@ -485,7 +485,7 @@ def _render_batteries_tab(
     data_rows = []
     for rec in matrix['rows']:
         row_out = {
-            'Athlete': rec['athlete_id'],
+            'Athlete': athlete_name(w, rec['athlete_id']),
             'Completion': f'{rec["completed"]}/{rec["required"]} ({rec["completion_pct"]:.0f}%)',
         }
         for tkey in matrix['required_tests']:
@@ -539,9 +539,9 @@ def _render_pathway_tab(
     test_rows = [r for r in rows if r.series == selected_series and r.athlete_id in w.athletes]
     latest_athletes = latest_per_athlete(test_rows)
     focal_choice = c2.selectbox(
-        'Overlay focal athlete (optional)',
-        ['__NONE__', *sorted(latest_athletes)],
-        format_func=lambda aid: 'None' if aid == '__NONE__' else f'{aid} ({w.squads[w.athletes[aid].squad_id].name if w.athletes[aid].squad_id in w.squads else "Unassigned"})',
+        'Overlay focal player (optional)',
+        ['__NONE__', *sorted(latest_athletes, key=lambda aid: athlete_name(w, aid))],
+        format_func=lambda aid: 'None' if aid == '__NONE__' else f'{athlete_name(w, aid)} ({w.squads[w.athletes[aid].squad_id].name if w.athletes[aid].squad_id in w.squads else "Unassigned"})',
         key='acad_pathway_focal',
     )
 
@@ -746,19 +746,37 @@ def academy_page(w: Workspace, rows: list[Result]) -> None:
 
     sq_athletes = _squad_athletes(w, selected_squad, global_athletes)
 
-    tabs = st.tabs(
-        [
-            'Growth & Maturation (PHV / %PAH)',
-            'Bio-Banding & RAE (Q1–Q4)',
-            'Testing Batteries & Compliance',
-            'Academy-to-Elite Pathway Benchmark',
-        ]
-    )
-    with tabs[0]:
-        _render_growth_tab(w, rows, sq_athletes, comparable_confirmed)
-    with tabs[1]:
-        _render_biobanding_rae_tab(w, rows, sq_athletes, comparable_confirmed)
-    with tabs[2]:
-        _render_batteries_tab(w, rows, sq_athletes, selected_squad)
-    with tabs[3]:
-        _render_pathway_tab(w, rows, comparable_confirmed)
+    if selected_squad is not None and selected_squad.tier == 'Elite':
+        tabs = st.tabs(
+            [
+                'Testing Batteries & Compliance',
+                'Academy-to-Elite Pathway',
+                'Growth & Maturation (Optional)',
+                'Bio-Banding & RAE (Optional)',
+            ]
+        )
+        with tabs[0]:
+            _render_batteries_tab(w, rows, sq_athletes, selected_squad)
+        with tabs[1]:
+            _render_pathway_tab(w, rows, comparable_confirmed)
+        with tabs[2]:
+            _render_growth_tab(w, rows, sq_athletes, comparable_confirmed)
+        with tabs[3]:
+            _render_biobanding_rae_tab(w, rows, sq_athletes, comparable_confirmed)
+    else:
+        tabs = st.tabs(
+            [
+                'Growth & Maturation (PHV / %PAH)',
+                'Bio-Banding & RAE (Q1–Q4)',
+                'Testing Batteries & Compliance',
+                'Academy-to-Elite Pathway',
+            ]
+        )
+        with tabs[0]:
+            _render_growth_tab(w, rows, sq_athletes, comparable_confirmed)
+        with tabs[1]:
+            _render_biobanding_rae_tab(w, rows, sq_athletes, comparable_confirmed)
+        with tabs[2]:
+            _render_batteries_tab(w, rows, sq_athletes, selected_squad)
+        with tabs[3]:
+            _render_pathway_tab(w, rows, comparable_confirmed)
