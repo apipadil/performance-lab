@@ -13,6 +13,15 @@ BODY_REGIONS = ('Head/Neck', 'Shoulder', 'Upper Limb', 'Trunk/Core', 'Hip/Groin'
                 'Quadriceps', 'Hamstring', 'Knee', 'Calf', 'Ankle/Foot', 'Other')
 INJURY_SIDES = ('Left', 'Right', 'Bilateral', 'Central/NA')
 INJURY_MECHANISMS = ('Non-Contact', 'Contact', 'Overuse', 'Unknown')
+# Borg 6–20 rating of perceived exertion paired with Foster CR-10 (0–10) sRPE scale
+BORG_RPE_SCALE: tuple[tuple[str, str, str, str], ...] = (
+    ('6–7', '0–1', 'No / Very, Very Light', 'Rest or gentle warm-up; effortless breathing'),
+    ('8–11', '2–3', 'Light', 'Easy recovery pace; full sentences comfortable'),
+    ('12–13', '4–5', 'Somewhat Hard', 'Moderate aerobic work; steady breathing, manageable'),
+    ('14–16', '6–7', 'Hard (Heavy)', 'Challenging conditioning or skill work; short phrases only'),
+    ('17–18', '8–9', 'Very Hard', 'Near-maximal effort; hard to sustain for long'),
+    ('19–20', '10', 'Maximal', 'All-out sprint or exhaustion; cannot continue'),
+)
 ID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,47}', re.ASCII)
 
 
@@ -144,26 +153,35 @@ def starter_catalog() -> dict[tuple[str, str], TestDefinition]:
         'Strength': [('Isometric Strength', 'N', 'higher'), ('Peak Force', 'N', 'higher'),
                      ('Relative Strength', 'N/kg', 'higher'), ('1RM', 'kg', 'higher'), ('Estimated 1RM', 'kg', 'higher'),
                      ('NordBord Hamstring Left', 'N', 'higher'), ('NordBord Hamstring Right', 'N', 'higher'),
-                     ('Adductor Squeeze Left', 'N', 'higher'), ('Adductor Squeeze Right', 'N', 'higher')],
+                     ('Adductor Squeeze Left', 'N', 'higher'), ('Adductor Squeeze Right', 'N', 'higher'),
+                     ('Handgrip Dynamometer', 'kg', 'higher'), ('Leg Press 1RM', 'kg', 'higher'),
+                     ('Push-Ups', 'reps', 'higher'), ('Pull-Ups / Rows', 'reps', 'higher'),
+                     ('Bodyweight Squats', 'reps', 'higher'), ('Plank Hold', 's', 'higher'),
+                     ('12-Level Core Test', 'level', 'higher')],
         'Power': [('Countermovement Jump', 'cm', 'higher'), ('Squat Jump', 'cm', 'higher'),
                   ('Broad Jump', 'cm', 'higher'), ('Jump Height', 'cm', 'higher'), ('Peak Power', 'W', 'higher'),
                   ('Relative Power', 'W/kg', 'higher'), ('Reactive Strength Index', 'm/s', 'higher'),
-                  ('Single-Leg CMJ Left', 'cm', 'higher'), ('Single-Leg CMJ Right', 'cm', 'higher')],
+                  ('Single-Leg CMJ Left', 'cm', 'higher'), ('Single-Leg CMJ Right', 'cm', 'higher'),
+                  ('Medicine Ball Chest Pass', 'm', 'higher')],
         'Speed': [(name, 's', 'lower') for name in ('5 m Sprint', '10 m Sprint', '20 m Sprint', '30 m Sprint', 'Flying Sprint')],
-        'Agility': [(name, 's', 'lower') for name in ('T-test', 'Illinois Agility', '505 Test')],
+        'Agility': [(name, 's', 'lower') for name in ('T-test', 'Illinois Agility', '505 Test', 'Lane Agility Drill', 'Whole Body Reaction')],
         'Endurance': [('Yo-Yo Intermittent Recovery Test', 'm', 'higher'), ('Beep Test', 'shuttle', 'higher'),
-                      ('Cooper Test', 'm', 'higher'), ('VO2max Estimate', 'mL/kg/min', 'higher')],
+                      ('Cooper Test', 'm', 'higher'), ('VO2max Estimate', 'mL/kg/min', 'higher'),
+                      ('Run / Treadmill Distance', 'km', 'higher')],
         'Mobility & Flexibility': [('Sit and Reach', 'cm', 'neutral'), ('Shoulder Mobility', 'deg', 'neutral'),
                                    ('Hip Mobility', 'deg', 'neutral'), ('Ankle Dorsiflexion', 'deg', 'neutral'),
-                                   ('Range of Motion', 'deg', 'neutral')],
+                                   ('Range of Motion', 'deg', 'neutral'), ('Stork Stand Balance', 's', 'higher'),
+                                   ('Star Pose Balance', 's', 'higher')],
         'Anthropometry': [('Body Mass', 'kg', 'neutral'), ('Height', 'cm', 'neutral'), ('Sitting Height', 'cm', 'neutral'),
-                          ('BMI', 'kg/m²', 'neutral'), ('Body Composition', '%', 'neutral')],
+                          ('BMI', 'kg/m²', 'neutral'), ('Body Composition', '%', 'neutral'),
+                          ('Body Fat', '%', 'lower'), ('Visceral Fat', 'level', 'lower'),
+                          ('Skeletal Muscle', '%', 'higher')],
     }
     result = {}
     for category, tests in groups.items():
         for name, unit, direction in tests:
-            lower = None if category == 'Mobility & Flexibility' else 0.0
-            upper = 100.0 if name == 'Body Composition' else None
+            lower = None if (category == 'Mobility & Flexibility' and unit != 's') else 0.0
+            upper = 100.0 if name in {'Body Composition', 'Body Fat', 'Skeletal Muscle'} else None
             test = TestDefinition(name, category, unit, f'{name} recorded in {unit}. Document the exact procedure.',
                                   direction=direction, review_min=lower, review_max=upper)
             result[test.key] = test

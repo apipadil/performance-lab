@@ -323,3 +323,29 @@ def test_save_rollback_guard_preserves_original_exception(tmp_path, monkeypatch)
 
     with pytest.raises(sqlite3.OperationalError, match='simulated auto-abort failure'):
         save_workspace(w)
+
+
+def test_basketball_tpu_and_personal_training_presets_roundtrip(tmp_path):
+    assert 'basketball_tpu_athlete' in PRESETS
+    assert 'personal_training_wellness' in PRESETS
+
+    tpu = create_local_workspace('Basketball TPU Club', preset='basketball_tpu_athlete', root=tmp_path)
+    assert {'U-13', 'U-15', 'U-18', 'Senior Squad'} == {s.name for s in tpu.squads.values()}
+    assert 'tpu-general-athlete' in tpu.batteries
+    for battery in tpu.batteries.values():
+        assert len(battery.tests) >= 10
+        assert all(key in tpu.catalog for key in battery.tests)
+    for pair in tpu.bilateral_pairs.values():
+        assert (pair.left_test, pair.unit) in tpu.catalog
+        assert (pair.right_test, pair.unit) in tpu.catalog
+    tpu_reloaded = load_workspace(Path(tpu.db_path))
+    assert set(tpu_reloaded.batteries['tpu-general-athlete'].tests) == set(tpu.batteries['tpu-general-athlete'].tests)
+
+    pt = create_local_workspace('Fitness Studio', preset='personal_training_wellness', root=tmp_path)
+    assert {'General Fitness', 'Body Recomposition', 'Athletic Longevity'} == {s.name for s in pt.squads.values()}
+    assert 'general-fitness-assessment' in pt.batteries
+    for battery in pt.batteries.values():
+        assert len(battery.tests) >= 8
+        assert all(key in pt.catalog for key in battery.tests)
+    pt_reloaded = load_workspace(Path(pt.db_path))
+    assert set(pt_reloaded.batteries['general-fitness-assessment'].tests) == set(pt.batteries['general-fitness-assessment'].tests)

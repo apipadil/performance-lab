@@ -29,10 +29,12 @@ from core.data import (
 )
 from core.samples import load_real_sample_workspace
 from core.storage import PRESETS, create_local_workspace, delete_workspace, list_workspaces, load_workspace
-from ui.common import hero, is_read_only, issue_table, label, page_link, persist_if_local, records, table
+from ui.common import athlete_name, hero, is_read_only, issue_table, label, page_link, persist_if_local, pretty, records, table
 
 _PRESET_LABELS = {
-    'football_academy_elite': 'Football Academy & Elite (U-13 to First Team + Batteries)',
+    'football_academy_elite': 'Football Academy & Elite (U-13 to First Team + NordBord/CMJ)',
+    'basketball_tpu_athlete': 'Basketball & General Athlete — TPU Standard (U-13 to Senior)',
+    'personal_training_wellness': 'Personal Training & General Fitness (Body Comp + Core/Fitness)',
     'multisport_blank': 'Multi-Sport Blank Starter',
 }
 
@@ -140,13 +142,12 @@ def athletes_page(w: Workspace, rows):
             [(p.athlete_id, p.name, p.sport, _squad_label_for_athlete(w, p), p.position) for p in athletes],
             columns=['Athlete ID', 'Name', 'Sport', 'Squad / Team', 'Position'],
         ))
-        athlete_id = st.selectbox('Athlete profile', visible)
+        athlete_id = st.selectbox('Player profile', visible, format_func=lambda aid: athlete_name(w, aid))
         profile = w.athletes.get(athlete_id, Athlete(athlete_id))
         squad_disp = _squad_label_for_athlete(w, profile)
         if profile.name or squad_disp or profile.position:
-            st.text(' · '.join(item for item in (profile.name, squad_disp, profile.position) if item))
+            st.markdown(f"**{' · '.join(item for item in (profile.name or athlete_id, squad_disp, profile.position) if item)}**")
         optional = [
-            ('Squad ID', profile.squad_id),
             ('Date of birth', profile.dob),
             ('Sex', profile.sex),
             ('Height (cm)', profile.height_cm),
@@ -157,11 +158,50 @@ def athletes_page(w: Workspace, rows):
             ('Mother height (cm)', profile.mother_height_cm),
             ('Notes', profile.notes),
         ]
-        for key, value in optional:
-            if value not in ('', None):
-                st.text(f'{key}: {value}')
+        meta_bits = [f'{k}: {v}' for k, v in optional if v not in ('', None)]
+        if meta_bits:
+            st.caption(' · '.join(meta_bits))
+
+        # Simple visual Target Scorecard (% of Benchmark Target) — intuitive for athletes & coaches
+        athlete_rows = [row for row in rows if row.athlete_id == athlete_id]
+        latest_by_series = {}
+        for row in sorted(athlete_rows, key=lambda r: r.date):
+            latest_by_series[row.series] = row
+        scorecard_rows = []
+        for series_key, latest_row in sorted(latest_by_series.items()):
+            defn = w.catalog.get(series_key)
+            if defn is None or defn.reference is None or defn.reference <= 0:
+                continue
+            if defn.direction == 'lower':
+                if latest_row.value <= 0:
+                    continue
+                pct = 100.0 * (defn.reference / latest_row.value)
+            else:
+                pct = 100.0 * (latest_row.value / defn.reference)
+            if defn.direction == 'neutral':
+                status = 'Near Target' if 95.0 <= pct <= 105.0 else 'vs Reference'
+            else:
+                status = 'On / Above Target' if pct >= 100.0 else ('Close (85–99%)' if pct >= 85.0 else 'Developing')
+            scorecard_rows.append({
+                'Test': series_key[0],
+                'Latest': f'{pretty(latest_row.value, w.preferences.decimals)} {series_key[1]}',
+                'Target': f'{pretty(defn.reference, w.preferences.decimals)} {series_key[1]}',
+                '% of Target': max(0.0, round(pct, 1)),
+                'Status': status,
+            })
+        if scorecard_rows:
+            st.subheader('Target scorecard')
+            table(
+                pd.DataFrame(scorecard_rows),
+                column_config={
+                    '% of Target': st.column_config.ProgressColumn(
+                        '% of Target', format='%.0f%%', min_value=0, max_value=120
+                    )
+                },
+            )
+
         st.subheader('Testing history')
-        records(row for row in rows if row.athlete_id == athlete_id)
+        records(athlete_rows, w=w)
         page_link('analytics', label='Compare athletes in Performance Analytics', icon=':material/compare_arrows:')
     else:
         st.info('No athletes match. Clear your directory filters or add an athlete.')

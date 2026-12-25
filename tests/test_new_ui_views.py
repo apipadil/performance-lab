@@ -991,5 +991,55 @@ settings(w)
     assert at.session_state['global_squads'] == []
 
 
+def test_athletes_page_renders_target_scorecard_and_workload_renders_borg_guide(tmp_path):
+    w = create_local_workspace('Scorecard & Borg Club', preset='personal_training_wellness', root=tmp_path)
+    w.athletes['PT-01'] = Athlete('PT-01', name='Alya Putri', sport='Fitness', team='General Fitness', squad_id='general-fitness')
+    plank_key = ('Plank Hold', 's')
+    fat_key = ('Body Fat', '%')
+    w.catalog[plank_key] = replace(
+        w.catalog[plank_key],
+        protocol='Forearm plank on mat until form break',
+        reference=120.0,
+        reference_source='Club fitness target',
+    )
+    w.catalog[fat_key] = replace(
+        w.catalog[fat_key],
+        protocol='BIA scale morning fasted',
+        reference=20.0,
+        reference_source='Club fitness target',
+    )
+    w.add([
+        Result(date(2026, 9, 10), 'PT-01', 'Plank Hold', 108.0, 's'),
+        Result(date(2026, 9, 10), 'PT-01', 'Body Fat', 20.0, '%'),
+    ])
+    save_workspace(w)
+    db_file = str(Path(w.db_path).resolve())
+
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.operations import athletes_page
+from ui.workload import workload_page
+
+w = load_workspace(Path(r"{db_file}"))
+rows = list(w.rows.values())
+athletes_page(w, rows)
+workload_page(w, rows)
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    assert any(sh.value == 'Target scorecard' for sh in at.subheader)
+    assert any('Borg RPE Scale Quick Guide' in exp.label for exp in at.expander)
+    # Target scorecard dataframe must include both Plank Hold (90.0%) and Body Fat (100.0%)
+    scorecard_dfs = [df.value for df in at.dataframe if '% of Target' in df.value.columns]
+    assert len(scorecard_dfs) == 1
+    sc = scorecard_dfs[0].set_index('Test')
+    assert sc.loc['Plank Hold', '% of Target'] == 90.0
+    assert sc.loc['Plank Hold', 'Status'] == 'Close (85–99%)'
+    assert sc.loc['Body Fat', '% of Target'] == 100.0
+    assert sc.loc['Body Fat', 'Status'] == 'On / Above Target'
+
+
+
 
 

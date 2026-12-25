@@ -8,10 +8,10 @@
 
 ## Why Clubs & Sports Scientists Use Performance Lab
 
-- **Local-First Club Persistence (`sqlite3`):** Create and switch between isolated club SQLite databases (`data/workspaces/*.db`, gitignored) with two starter presets (`Football Academy & Elite` `U-13`–`First Team`, or `Multi-Sport Blank`), plus portable JSON v1/v2 snapshots.
+- **Local-First Club Persistence (`sqlite3`):** Create and switch between isolated club SQLite databases (`data/workspaces/*.db`, gitignored) with four starter presets (**Football Academy & Elite**, **Basketball & General Athlete TPU**, **Personal Training & General Fitness**, and **Multi-Sport Blank**), plus portable JSON v1/v2 snapshots.
 - **Immediate Open-Data Exploration:** Cold-starts in read-only **Public Open Dataset** mode powered by real **SoccerMon (CC BY 4.0)** longitudinal load, wellness, and complaint logs alongside **SkillCorner Open Data** A-League Men physical tracking aggregates — zero fabricated numbers.
 - **Academy-to-Elite Pathway Intelligence:** Adaptive **Academy** vs **Elite** tier framing with Mirwald PHV Maturity Offset, Khamis–Roche `%PAH`, Relative Age Effect (`Q1–Q4`) bio-banding, testing battery compliance matrices, and cross-squad pathway ladders.
-- **Cohesive Readiness & Load Hub:** Rolling and EWMA ACWR, training monotony & strain, rolling-baseline wellness z-scores, bilateral Limb Symmetry Index (`LSI`), and explicit squad availability/injury episode tracking.
+- **Cohesive Readiness & Load Hub:** Rolling and EWMA ACWR, training monotony & strain, rolling-baseline wellness z-scores, built-in **Borg 6–20 ↔ CR-10 RPE Quick Guide**, bilateral Limb Symmetry Index (`LSI`), visual **Target Scorecards (`% of Target`)** on athlete profiles, and explicit squad availability/injury episode tracking.
 - **Coach-Ready Deliverables:** 1-Page Player IDP PDFs, Squad Batch IDP `.zip` archives (individual PDFs + `squad_summary.xlsx`), FASE Lab Coach Lab CSV exports, multi-format reports (PDF, DOCX, PPTX, XLSX), broadcast MP4 motion graphics, and Canva/Blender/DaVinci Design Kits.
 
 ---
@@ -50,17 +50,17 @@ Use the sidebar **Workspace filters** (squads/teams, athlete IDs, categories, te
 
 | Group | Page | Route | What It Does |
 |---|---|---|---|
-| **Command** | **Overview** | `/` | Physical Readiness & Workload Snapshot (availability %, flagged ACWR count, active injuries), filtered KPI counts, testing activity, category breakdown, progression vs `MDC95`, personal bests, and review flags. |
-| **Command** | **Load & Availability** | `/workload` | 5-tab monitoring hub: Squad Readiness & ACWR (EWMA / Rolling, monotony, strain), Individual Load & Injury Timeline, Subjective Wellness Z-Scores, Bilateral Asymmetry (`LSI`), and Availability & Injury / RTP Log. |
-| **Command** | **Academy & Maturation** | `/academy` | Adaptive Academy/Elite hub: Growth & Maturation (Mirwald PHV & Khamis–Roche `%PAH`), Bio-Banding & RAE (`Q1–Q4`), Testing Batteries & Compliance, and Academy-to-Elite Pathway Benchmarks. |
-| **Analysis** | **Performance Analytics** | `/analytics` | Longitudinal change vs `MDC95` & EWMA curves; peer/reference comparisons (`SWC`, Signal-to-Noise, Modified Z); direction-adjusted radar; Pearson `r` & Spearman `ρ`; matched pre/post Cohen's `dz`, Hedges' `gz`, `TE`, `ICC(3,1)`, and slopegraphs. |
-| **Analysis** | **Team Monitoring** | `/team-monitoring` | Current roster, testing battery completion matrix, athlete-day frequency, position summaries, matched-definition distributions, Tukey IQR review flags, and team heatmaps. |
-| **Operations** | **Athletes & Squads** | `/athletes` | Search by ID or name, assign Academy/Elite squads, edit optional maturation anthropometry & parental heights, and bulk import/export Roster CSVs. |
-| **Operations** | **Testing & Batch Entry** | `/testing` | Browse test definitions; log, edit, or delete individual observations; and record whole-squad physical stations or daily load/wellness check-ins via the atomic **Station Batch Entry Grid**. |
-| **Operations** | **Reports & IDP** | `/reports` | Export PDF, DOCX, PPTX, XLSX reports; **1-Page Player IDP (PDF)**; **Squad Batch IDP (.zip)**; **FASE Lab Coach Lab Bridge (.csv)**; broadcast MP4 (16:9 / 9:16); and Canva/Blender Design Kits (`.zip`). |
-| **Operations** | **Data & Workspaces** | `/data-management` | Create, open, or delete Local Club SQLite Workspaces; switch between Public Open Sample, Legacy Fictional Demo, and In-Memory sessions; import/export Testing, Load, and Wellness CSVs; and save/restore JSON snapshots. |
-| **System** | **Settings** | `/settings` | Test definitions & protocol comparability confirmation, Squads & Pathway tiers, Testing Windows & Batteries, Bilateral Pairs, Load/ACWR thresholds, branding, unit conversion preview, and Sport Science calculators (`EUR`, `LSI`, `1RM`, `SWC/SEM`). |
-| **System** | **About** | `/about` | Privacy boundaries, non-diagnostic limits, and complete statistical methodology. |
+| **Daily Essentials** | **Overview** | `/` | Physical Readiness & Workload Snapshot (availability %, flagged ACWR count, active injuries), 4 quick-action links, filtered KPI counts, progression vs `MDC95`, personal bests, and review flags. |
+| **Daily Essentials** | **Load & Availability** | `/workload` | 5-tab monitoring hub with built-in Borg 6–20 ↔ CR-10 RPE guide: Squad Readiness, Player Load Trend, Daily Wellness, Left/Right Balance (`LSI`), and Availability & Injury. |
+| **Daily Essentials** | **Testing & Batch Entry** | `/testing` | Browse test definitions; log, edit, or delete individual observations; and record whole-squad physical stations or daily load/wellness check-ins via the atomic **Station Batch Entry Grid**. |
+| **Daily Essentials** | **Athletes & Squads** | `/athletes` | Search by ID or name, view visual **Target Scorecards (`% of Target`)**, assign squads, edit optional maturation anthropometry, and bulk import/export Roster CSVs. |
+| **Daily Essentials** | **Reports & IDP** | `/reports` | Export **1-Page Player IDP (PDF)**, **Squad Batch IDP (.zip)**, **FASE Lab Coach Lab Bridge (.csv)**, multi-format reports (PDF/DOCX/PPTX/XLSX), broadcast MP4, and Design Kits. |
+| **Deep Analysis** | **Performance Analytics** | `/analytics` | Longitudinal change vs `MDC95` & EWMA curves; peer/reference comparisons (`SWC`, Signal-to-Noise, Modified Z); direction-adjusted radar; Pearson `r` & Spearman `ρ`; matched pre/post Cohen's `dz`, Hedges' `gz`, `TE`, `ICC(3,1)`, and slopegraphs. |
+| **Deep Analysis** | **Team Monitoring** | `/team-monitoring` | Current roster, testing battery completion matrix, athlete-day frequency, position summaries, matched-definition distributions, Tukey IQR review flags, and team heatmaps. |
+| **Deep Analysis** | **Academy & Maturation** | `/academy` | Adaptive Elite/Academy hub: Testing Batteries & Compliance, Pathway Benchmarks, Growth & Maturation (Mirwald PHV & Khamis–Roche `%PAH`), and Bio-Banding & RAE (`Q1–Q4`). |
+| **Setup** | **Data & Workspaces** | `/data-management` | Create, open, or delete Local Club SQLite Workspaces (4 presets); switch between Public Open Sample, Legacy Fictional Demo, and In-Memory sessions; import/export CSVs; and save/restore JSON snapshots. |
+| **Setup** | **Settings** | `/settings` | Test definitions & protocol comparability confirmation, Squads & Pathway tiers, Testing Windows & Batteries, Bilateral Pairs, Load/ACWR thresholds, branding, unit conversion preview, and Sport Science calculators (`EUR`, `LSI`, `1RM`, `SWC/SEM`). |
+| **Setup** | **About** | `/about` | Privacy boundaries, non-diagnostic limits, and complete statistical methodology. |
 
 ---
 
@@ -130,6 +130,6 @@ python -m pip check
 python -m pytest -q
 ```
 
-- Verified locally on Windows (Python 3.14.10) with **153 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
+- Verified locally on Windows (Python 3.14.10) with **160 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
 - Optional Chromium end-to-end check against a running loopback server: `python tests/browser_qa.py`.
 - The bundled `sample.csv` and prototype files in `demo_exports/` are preserved untouched.

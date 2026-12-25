@@ -86,22 +86,20 @@ def main() -> None:
     w = st.session_state['workspace']
 
     grouped_pages = {
-        'Command': [
+        'Daily Essentials': [
             ('Overview', '', lambda: overview(w, rows)),
             ('Load & Availability', 'workload', lambda: workload_page(w, rows)),
-            ('Academy & Maturation', 'academy', lambda: academy_page(w, rows)),
-        ],
-        'Analysis': [
-            ('Performance Analytics', 'analytics', lambda: analytics(w, rows)),
-            ('Team Monitoring', 'team-monitoring', lambda: team(w, rows)),
-        ],
-        'Operations': [
             ('Athletes & Squads', 'athletes', lambda: athletes_page(w, rows)),
             ('Testing & Batch Entry', 'testing', lambda: testing_page(w, rows)),
             ('Reports & IDP', 'reports', lambda: reports_page(w, rows)),
-            ('Data & Workspaces', 'data-management', lambda: data_page(w, rows, reset)),
         ],
-        'System': [
+        'Deep Analysis': [
+            ('Performance Analytics', 'analytics', lambda: analytics(w, rows)),
+            ('Team Monitoring', 'team-monitoring', lambda: team(w, rows)),
+            ('Academy & Maturation', 'academy', lambda: academy_page(w, rows)),
+        ],
+        'Setup': [
+            ('Data & Workspaces', 'data-management', lambda: data_page(w, rows, reset)),
             ('Settings', 'settings', lambda: settings(w)),
             ('About', 'about', about),
         ],

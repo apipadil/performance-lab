@@ -11,6 +11,7 @@ import streamlit as st
 from core.catalog import (
     AVAILABILITY_STATUSES,
     BODY_REGIONS,
+    BORG_RPE_SCALE,
     INJURY_MECHANISMS,
     INJURY_SIDES,
     LoadThresholds,
@@ -1118,13 +1119,17 @@ def workload_page(w: Workspace, rows: list[Result]) -> None:
             open_injury_active=_has_open_episode(eps_in_scope, aid, as_of),
         )
 
+    with st.expander('Borg RPE Scale Quick Guide (6–20 & CR-10 for athletes & coaches)', expanded=False):
+        st.caption('Use CR-10 (0–10) when logging sRPE (RPE × minutes). Borg 6–20 reference (Borg, 1982) helps athletes match how hard the session felt.')
+        table(pd.DataFrame(BORG_RPE_SCALE, columns=['Borg 6–20', 'CR-10 (sRPE)', 'Exertion Level', 'Practical Cue']))
+
     tabs = st.tabs(
         [
-            'Squad Readiness & ACWR',
-            'Individual Load & Injury Timeline',
-            'Subjective Wellness Z-Scores',
-            'Bilateral Asymmetry (LSI)',
-            'Availability & Injury / RTP Log',
+            'Squad Readiness',
+            'Player Load Trend',
+            'Daily Wellness',
+            'Left/Right Balance',
+            'Availability & Injury',
         ]
     )
     with tabs[0]:

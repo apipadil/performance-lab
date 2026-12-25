@@ -145,7 +145,15 @@ def _readiness_snapshot(w):
             f'<div class="lab-guidance-caveat">{html.escape(caveat)}</div>'
             '</div>'
         )
-        page_link('workload', label='Open Load & Availability Hub', icon=':material/monitoring:')
+        qa1, qa2, qa3, qa4 = st.columns(4)
+        with qa1:
+            page_link('workload', label='Load & Readiness', icon=':material/monitoring:')
+        with qa2:
+            page_link('testing', label='Log Testing / Load', icon=':material/edit_note:')
+        with qa3:
+            page_link('athletes', label='Player Scorecards', icon=':material/groups:')
+        with qa4:
+            page_link('reports', label='1-Page Player PDF', icon=':material/picture_as_pdf:')
 
 
 def overview(w, rows):

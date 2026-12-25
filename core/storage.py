@@ -30,7 +30,12 @@ from core.data import (
 )
 
 DEFAULT_WORKSPACES_DIR = Path(__file__).resolve().parents[1] / 'data' / 'workspaces'
-PRESETS = ('football_academy_elite', 'multisport_blank')
+PRESETS = (
+    'football_academy_elite',
+    'basketball_tpu_athlete',
+    'personal_training_wellness',
+    'multisport_blank',
+)
 SCHEMA_VERSION = 2
 
 _SQLITE_HEADER = b'SQLite format 3\x00'
@@ -422,6 +427,85 @@ def _seed_football_academy_elite(workspace: Workspace) -> None:
     )
 
 
+def _seed_basketball_tpu_athlete(workspace: Workspace) -> None:
+    """Seed Youth-to-Senior Basketball & General Athlete TPU testing preset."""
+    squads = (
+        Squad('u13', 'U-13', 'Academy', 'Basketball', 1),
+        Squad('u15', 'U-15', 'Academy', 'Basketball', 2),
+        Squad('u18', 'U-18', 'Academy', 'Basketball', 3),
+        Squad('senior', 'Senior Squad', 'Elite', 'Basketball', 4),
+    )
+    for squad in squads:
+        workspace.squads[squad.squad_id] = squad
+    workspace.batteries['tpu-general-athlete'] = TestBattery(
+        battery_id='tpu-general-athlete',
+        name='TPU Physical Parameter Battery',
+        squad_id='u18',
+        sport='Basketball',
+        tests=(
+            ('Body Mass', 'kg'),
+            ('Height', 'cm'),
+            ('Sit and Reach', 'cm'),
+            ('12-Level Core Test', 'level'),
+            ('Stork Stand Balance', 's'),
+            ('20 m Sprint', 's'),
+            ('Lane Agility Drill', 's'),
+            ('Whole Body Reaction', 's'),
+            ('Handgrip Dynamometer', 'kg'),
+            ('Countermovement Jump', 'cm'),
+            ('Medicine Ball Chest Pass', 'm'),
+            ('Beep Test', 'shuttle'),
+        ),
+    )
+    workspace.bilateral_pairs['single-leg-cmj'] = BilateralPair(
+        pair_id='single-leg-cmj',
+        label='Single-Leg CMJ',
+        left_test='Single-Leg CMJ Left',
+        right_test='Single-Leg CMJ Right',
+        unit='cm',
+        review_threshold_pct=15.0,
+    )
+    workspace.preferences = Preferences(
+        brand=workspace.preferences.brand,
+        sports=('Basketball', 'Multi-Sport'),
+        teams=tuple(sorted(s.name for s in squads)),
+    )
+
+
+def _seed_personal_training_wellness(workspace: Workspace) -> None:
+    """Seed General Fitness, Body Composition & Personal Training preset."""
+    squads = (
+        Squad('general-fitness', 'General Fitness', 'Elite', 'Fitness', 1),
+        Squad('body-recomp', 'Body Recomposition', 'Elite', 'Fitness', 2),
+        Squad('athletic-longevity', 'Athletic Longevity', 'Elite', 'Fitness', 3),
+    )
+    for squad in squads:
+        workspace.squads[squad.squad_id] = squad
+    workspace.batteries['general-fitness-assessment'] = TestBattery(
+        battery_id='general-fitness-assessment',
+        name='General Fitness & Body Composition Battery',
+        squad_id='general-fitness',
+        sport='Fitness',
+        tests=(
+            ('Body Mass', 'kg'),
+            ('Height', 'cm'),
+            ('Body Fat', '%'),
+            ('Visceral Fat', 'level'),
+            ('Skeletal Muscle', '%'),
+            ('Sit and Reach', 'cm'),
+            ('Plank Hold', 's'),
+            ('Star Pose Balance', 's'),
+            ('Push-Ups', 'reps'),
+            ('Run / Treadmill Distance', 'km'),
+        ),
+    )
+    workspace.preferences = Preferences(
+        brand=workspace.preferences.brand,
+        sports=('Fitness', 'General Wellness'),
+        teams=tuple(sorted(s.name for s in squads)),
+    )
+
+
 def create_local_workspace(
     name: str,
     preset: str = 'football_academy_elite',
@@ -449,6 +533,10 @@ def create_local_workspace(
     )
     if preset == 'football_academy_elite':
         _seed_football_academy_elite(workspace)
+    elif preset == 'basketball_tpu_athlete':
+        _seed_basketball_tpu_athlete(workspace)
+    elif preset == 'personal_training_wellness':
+        _seed_personal_training_wellness(workspace)
     save_workspace(workspace, db_path)
     return workspace
 
