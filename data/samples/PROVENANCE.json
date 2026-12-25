@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "license": "CC BY 4.0 (SoccerMon); SkillCorner Open Data non-commercial research & portfolio use with attribution",
+  "extracted_at_utc": "2026-12-25T09:28:55+00:00",
+  "sources": [
+    {
+      "name": "SoccerMon (Subjective Training Load, Wellness, Injury & Illness Logs)",
+      "doi": "10.5281/zenodo.10033832",
+      "url": "https://zenodo.org/api/records/10033832/files/subjective.zip/content",
+      "license": "CC BY 4.0",
+      "citation": "Midoglu, C., Winther, A. K., Boeker, M., Pettersen, S. D., Pedersen, S., Ragab, N., Kupka, T., Hicks, S. A., Randers, M. B., Jain, R., Dagenborg, H. J., Pettersen, S. A., Johansen, D., Riegler, M. A., & Halvorsen, P. (2024). A large-scale multivariate soccer athlete health, performance, and position monitoring dataset. Scientific Data. SimulaMet / Zenodo DOI: 10.5281/zenodo.10033832.",
+      "team": "TeamA",
+      "window": {
+        "start_date": "2020-07-27",
+        "end_date": "2020-11-08",
+        "span_days": 105
+      },
+      "notes": "Exact unmodified session.json (duration_min, rpe, srpe_au) and wellness CSV values. session.json does not encode session type, so all sessions carry session_type=\"Training\". injury.csv records self-reported pain/injury complaints without clinical diagnoses, RTT, or RTP dates."
+    },
+    {
+      "name": "SkillCorner Open Data (A-League Men 2024/25 Physical Tracking Aggregates)",
+      "url": "https://github.com/SkillCorner/opendata",
+      "license": "Broadcast optical tracking aggregates (Physical & Off-Ball Runs) provided by SkillCorner Open Data. Non-commercial research & portfolio use with attribution.",
+      "club": "Western United",
+      "competition": "Australia A-League Men",
+      "season": "2024/2025",
+      "snapshot_anchor_date": "2025-05-31",
+      "physical_unit_note": "Physical metrics are per-full-match averages (PSV99 in km/h, distances in meters).",
+      "generated_at": "2026-12-20T01:21:54.653522+00:00",
+      "metrics": [
+        "Peak Sprint Velocity (PSV99)",
+        "HSR Distance / Match",
+        "Sprint Distance / Match",
+        "Total Distance / Match"
+      ]
+    }
+  ],
+  "soccermon_window": {
+    "team": "TeamA",
+    "start_date": "2020-07-27",
+    "end_date": "2020-11-08",
+    "span_days": 105,
+    "anonymization": "Deterministic rank-ordered IDs (SM-A01.. / SM-B01..); source UUIDs omitted."
+  },
+  "skillcorner_window": {
+    "club": "Western United",
+    "squad_name": "A-League Men (SkillCorner Open Data)",
+    "snapshot_anchor_date": "2025-05-31",
+    "metrics": [
+      "Peak Sprint Velocity (PSV99)",
+      "HSR Distance / Match",
+      "Sprint Distance / Match",
+      "Total Distance / Match"
+    ]
+  },
+  "counts": {
+    "soccermon_athletes": 18,
+    "skillcorner_athletes": 22,
+    "load_entries": 1789,
+    "excluded_zero_or_invalid_sessions": 0,
+    "session_vs_daily_load_discrepancies": 7,
+    "wellness_entries": 1698,
+    "raw_injury_rows_in_window": 10,
+    "raw_illness_rows_in_window": 0,
+    "injury_episodes": 16,
+    "availability_entries": 234,
+    "observations": 88
+  },
+  "wellness_polarity": {
+    "scale": "1-5",
+    "higher_is_better": true,
+    "subscales": [
+      "sleep_quality",
+      "fatigue",
+      "soreness",
+      "stress",
+      "mood"
+    ],
+    "readiness_scale": "1-10 (higher = more ready)",
+    "notes": "All five 1-5 SoccerMon PmSys subscales are already oriented higher=better (5 = very fresh / minimal soreness / restful sleep / very relaxed / positive mood), consistent with empirical positive correlations against readiness (1-10) in the source archive. Values are preserved unmodified without inversion.",
+    "empirical_corr_with_readiness": {
+      "sleep_quality": 0.2,
+      "fatigue": 0.485,
+      "soreness": 0.34,
+      "stress": 0.195,
+      "mood": 0.236
+    }
+  },
+  "injury_and_availability_notes": "SoccerMon injury.csv contains self-reported pain/injury complaints (minor/major), not clinical diagnoses or confirmed time-loss records. Body keys thigh/leg are mapped to Other because SoccerMon does not separate quadriceps/hamstring/calf. RTT, RTP, and clinical_clearance_noted remain empty/false. Explicit AvailabilityEntry rows are recorded only when backed by logged sessions (Available) or complaint/illness reports without a logged session on that date.",
+  "intentionally_omitted_fields": [
+    "dob",
+    "sex",
+    "height_cm",
+    "sitting_height_cm",
+    "anthro_measured_date",
+    "body_mass_kg",
+    "father_height_cm",
+    "mother_height_cm"
+  ],
+  "descriptive_caveat": "Real open-data monitoring sample for descriptive analytics only. ACWR, wellness z-scores, and complaint logs do NOT predict injury or constitute medical diagnosis."
+}
