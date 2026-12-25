@@ -9,9 +9,16 @@ from playwright.sync_api import expect, sync_playwright
 from pypdf import PdfReader
 
 NAV = {
-    'Overview': 'Performance overview', 'Athletes': 'Athlete directory', 'Testing': 'Testing & assessment',
-    'Performance Analytics': 'Performance analytics', 'Team Monitoring': 'Team monitoring',
-    'Reports': 'Reporting center', 'Data Management': 'Data management', 'Settings': 'Workspace settings',
+    'Overview': 'Performance overview',
+    'Load & Availability': 'Load, readiness & availability',
+    'Academy & Maturation': 'Academy, maturation & pathway',
+    'Performance Analytics': 'Performance analytics',
+    'Team Monitoring': 'Team monitoring',
+    'Athletes & Squads': 'Athlete directory',
+    'Testing & Batch Entry': 'Testing & assessment',
+    'Reports & IDP': 'Reporting center',
+    'Data & Workspaces': 'Data & Workspaces',
+    'Settings': 'Workspace settings',
     'About': 'About Performance Lab',
 }
 
@@ -136,9 +143,14 @@ def qa(url, artifacts: Path):
                 button(label).click()
             return event.value.path().read_bytes()
 
+        # Cold-start check on bundled real_sample workspace (SoccerMon CC BY 4.0 + SkillCorner Open Data).
         expect(page.get_by_role('heading', name=NAV['Overview'], exact=True)).to_be_visible()
-        metric('Testing records', '11')
-        expect(page.get_by_test_id('stSidebarNavLink')).to_have_count(9)
+        expect(page.get_by_text('PUBLIC OPEN DATASET · SOCCERMON CC BY 4.0', exact=True)).to_be_visible()
+        metric('Testing records', '88')
+        metric('Squad Availability', '94%')
+        metric('Flagged ACWR Count', '11')
+        metric('Open Complaints', '16')
+        expect(page.get_by_test_id('stSidebarNavLink')).to_have_count(11)
         expect(page.locator('.js-plotly-plot').first).to_be_visible()
         assert page.evaluate("document.fonts.ready.then(() => Array.from(document.fonts).some(f => f.family === 'Inter' && f.status === 'loaded'))")
         assert page.get_by_test_id('stSidebarNavLink').first.evaluate("e=>getComputedStyle(e,'::before').maskImage.includes('layout-dashboard.svg')")
@@ -146,7 +158,23 @@ def qa(url, artifacts: Path):
         page.screenshot(path=artifacts/'overview-light.png')
         for name in NAV:
             nav(name)
-        print('PASS all 9 routes, demo counts, Plotly rendering, local Inter/Lucide, no deploy control', flush=True)
+        nav('Load & Availability')
+        metric('Squad Availability', '97.5%')
+        metric('Athletes Flagged', '11')
+        metric('Open Complaints', '16')
+        choose('Squad scope', 'SoccerMon Elite Team A')
+        metric('Squad Availability', '94.4%')
+        expect(page.locator('.js-plotly-plot').first).to_be_visible()
+        nav('Academy & Maturation')
+        expect(page.get_by_role('heading', name=NAV['Academy & Maturation'], exact=True)).to_be_visible()
+        print('PASS all 11 routes, cold-start real_sample counts, Plotly rendering, local Inter/Lucide, no deploy control', flush=True)
+
+        # Switch to Legacy Fictional Demo (sample.csv) for the 11-row fictional walkthrough.
+        nav('Data & Workspaces')
+        button('Legacy Fictional Demo (sample.csv)').click()
+        settle()
+        nav('Overview')
+        metric('Testing records', '11')
 
         nav('Performance Analytics')
         choose('Test and unit', '10 m Sprint · s')
@@ -163,7 +191,7 @@ def qa(url, artifacts: Path):
         expect(page.locator('.js-plotly-plot').nth(3)).to_be_visible()
         print('PASS demo longitudinal direction, paired view and team completion/heatmap', flush=True)
 
-        nav('Reports')
+        nav('Reports & IDP')
         choose('Export format', 'PDF')
         button('Prepare PDF').click()
         pdf = PdfReader(BytesIO(download('Download PDF')))
@@ -177,10 +205,10 @@ def qa(url, artifacts: Path):
         book.close()
         print('PASS browser PDF and XLSX downloads reopened and contents verified', flush=True)
 
-        nav('Data Management')
+        nav('Data & Workspaces')
         button('Start empty workspace').click()
-        expect(page.get_by_role('heading', name='Import observations')).to_be_visible()
-        uploader = page.locator('input[type=file]')
+        expect(page.get_by_role('heading', name='Import observations (5-column testing CSV)')).to_be_visible()
+        uploader = page.get_by_test_id('stFileUploader').filter(has=text('Upload a UTF-8 CSV')).locator('input[type=file]')
         uploader.set_input_files({'name': 'qa-only.csv', 'mimeType': 'text/csv', 'buffer': (
             b'date,athlete_id,test,value,unit\n2026-04-02,QA-1,10 m Sprint,2.15,s\n'
             b'2026-04-02,QA-1,Countermovement Jump,34,cm\n2026-04-02,QA-1,10 m Sprint,abc,s\n')})
@@ -194,7 +222,7 @@ def qa(url, artifacts: Path):
         assert 'QA-1' in filtered and 'abc' not in filtered and 'ATH-01' not in filtered
         print('PASS mixed CSV validation, acknowledgement, isolation, import and CSV download', flush=True)
 
-        nav('Athletes')
+        nav('Athletes & Squads')
         expand('Add or edit athlete')
         fill('Athlete ID (required)', 'QA-2')
         fill('Name (optional)', 'QA fixture')
@@ -212,7 +240,7 @@ def qa(url, artifacts: Path):
         fill('Position', 'QA position')
         button('Save athlete').click()
         visible('QA fixture · QA team · QA position')
-        nav('Testing')
+        nav('Testing & Batch Entry')
         choose('Entry test and unit', '10 m Sprint · s')
         fill('Athlete ID', 'QA-2')
         fill('Result in s', '2.55')
@@ -228,10 +256,10 @@ def qa(url, artifacts: Path):
         choose('Choose an observation', 'QA-1 · Countermovement Jump · cm · 2026-04-02')
         visible('Deletion target: QA-1 · Countermovement Jump · cm · 2026-04-02')
         expect(button('Delete observation')).to_be_disabled()
-        check('I confirm deletion of this in-memory observation.')
+        check('I confirm deletion of this observation.')
         button('Delete observation').click()
         expect(page.get_by_test_id('stToast').last).to_contain_text('Observation deleted')
-        nav('Data Management')
+        nav('Data & Workspaces')
         filtered = download('Export filtered observations').decode()
         assert '2.07' in filtered and '2.55' in filtered and 'Countermovement Jump' not in filtered
         print('PASS athlete create/edit and observation add/edit/guarded delete, verified by CSV readback', flush=True)
@@ -260,12 +288,12 @@ def qa(url, artifacts: Path):
         multi('Filter units', 's')
         nav('Overview')
         metric('Testing records', '1')
-        nav('Data Management')
+        nav('Data & Workspaces')
         filtered = download('Export filtered observations').decode()
         assert 'QA-1,' in filtered and 'QA-2,' not in filtered
-        expand('Clear workspace / return to demo')
+        expand('Clear session / return to demo')
         expect(button('Clear workspace')).to_be_disabled()
-        check('I understand this clears observations, athlete profiles and settings from this tab.')
+        check('I understand this clears the active tab session (saved SQLite files on disk remain intact).')
         button('Clear workspace').click()
         nav('Overview')
         metric('Testing records', '0')
@@ -290,7 +318,7 @@ def qa(url, artifacts: Path):
         mobile.set_viewport_size({'width': 390, 'height': 844})
         mobile.goto(url)
         expect(mobile.get_by_role('heading', name=NAV['Overview'], exact=True)).to_be_visible()
-        expect(mobile.get_by_test_id('stMetric').first.get_by_test_id('stMetricValue')).to_have_text('2')
+        expect(mobile.get_by_test_id('stMetric').filter(has=mobile.get_by_text('Testing records', exact=True)).get_by_test_id('stMetricValue')).to_have_text('88')
         expect(mobile.locator('.js-plotly-plot').first).to_be_attached()
         assert mobile.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
         mobile.screenshot(path=artifacts/'overview-mobile.png')

@@ -21,9 +21,11 @@ from core.workload import (
     WELLNESS_SUBSCALES,
     WORKLOAD_METHODOLOGY,
     WorkloadSummary,
+    active_workload_review_reasons,
     bilateral_asymmetry_series,
     compute_wellness_zscores,
     compute_workload_series,
+    flagged_athlete_ids,
     injury_summary,
     squad_availability_summary,
 )
@@ -182,7 +184,7 @@ def _render_squad_acwr(
     under_ids: list[str] = []
     ramp_ids: list[str] = []
     monotony_ids: list[str] = []
-    flagged_ids: set[str] = set()
+    flagged_ids = flagged_athlete_ids(summaries, cfg)
     warmup_count = 0
     inactive_count = 0
     missing_day_athletes = 0
@@ -206,20 +208,17 @@ def _render_squad_acwr(
                 inactive_count += 1
             if pt.weekly_load is not None:
                 weekly_loads.append(pt.weekly_load)
-            if not pt.missing_metric:
-                if not pt.warm_up and not summary.inactive_over_42d and pt.ewma_acwr is not None:
-                    if pt.ewma_acwr > cfg.acwr_high:
-                        spike_ids.append(aid)
-                    elif pt.ewma_acwr > cfg.acwr_elevated:
-                        elevated_ids.append(aid)
-                    elif pt.ewma_acwr < cfg.acwr_low:
-                        under_ids.append(aid)
-                if pt.wow_delta_pct is not None and pt.wow_delta_pct > cfg.wow_ramp_pct:
-                    ramp_ids.append(aid)
-                if pt.monotony is not None and pt.monotony > cfg.monotony_high:
-                    monotony_ids.append(aid)
-            if any(f != 'Missing Metric' for f in flags):
-                flagged_ids.add(aid)
+            reasons = active_workload_review_reasons(summary, cfg)
+            if 'acwr_high' in reasons:
+                spike_ids.append(aid)
+            elif 'acwr_elevated' in reasons:
+                elevated_ids.append(aid)
+            elif 'acwr_low' in reasons:
+                under_ids.append(aid)
+            if 'wow_ramp' in reasons:
+                ramp_ids.append(aid)
+            if 'monotony_high' in reasons:
+                monotony_ids.append(aid)
             if pt.ewma_acwr is not None:
                 bar_rows.append(
                     {
@@ -944,7 +943,8 @@ def _render_availability_and_injury_tab(
                             w.availability_entries[entry.key] = entry
                             w.changed()
                             persist_if_local(w)
-                            st.success(f'Saved availability for {a_id} on {a_date.isoformat()}: {a_status}.')
+                            st.session_state['wl_flash_notice'] = f'Saved availability for {a_id} on {a_date.isoformat()}: {a_status}.'
+                            st.rerun()
         with col_b:
             with st.container(border=True):
                 st.markdown('**Log New Injury Episode**')
@@ -992,7 +992,8 @@ def _render_availability_and_injury_tab(
                                 )
                                 w.changed()
                                 persist_if_local(w)
-                                st.success(f'Logged episode {ep_id} for {i_id}.')
+                                st.session_state['wl_flash_notice'] = f'Logged episode {ep_id} for {i_id}.'
+                                st.rerun()
 
         if w.injury_episodes:
             with st.expander('Update / close existing injury episode', expanded=False):
@@ -1027,7 +1028,8 @@ def _render_availability_and_injury_tab(
                             )
                             w.changed()
                             persist_if_local(w)
-                            st.success(f'Updated episode {edit_id}.')
+                            st.session_state['wl_flash_notice'] = f'Updated episode {edit_id}.'
+                            st.rerun()
     else:
         st.caption(
             'Read-only in this workspace mode. Open or create a Local Club Database workspace in Data Management '
@@ -1042,6 +1044,9 @@ def workload_page(w: Workspace, rows: list[Result]) -> None:
         'MONITORING HUB',
         'Track daily workload ratios, subjective wellness baselines, bilateral asymmetry, and squad availability.',
     )
+    flash_notice = st.session_state.pop('wl_flash_notice', None)
+    if flash_notice:
+        st.success(flash_notice)
     if w.mode == 'real_sample':
         st.info(
             'SoccerMon open-data sample (CC BY 4.0) · Daily sRPE training load, 1–5 wellness (higher = better), '

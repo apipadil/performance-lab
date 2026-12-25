@@ -16,7 +16,7 @@ from core.statistics import (METHODOLOGY, cohen_dz, common_date_pairs, describe,
                              latest_per_athlete, longitudinal, modified_z_score, pearson_r, percentile, reliability,
                              signal_to_noise, smallest_worthwhile_change, spearman_rho, test_retest_reliability,
                              z_score)
-from core.workload import compute_workload_series, injury_summary, squad_availability_summary
+from core.workload import compute_workload_series, flagged_athlete_ids, injury_summary, squad_availability_summary
 from ui.common import COLORS, bar_figure, chart, hero, label, metrics, page_link, pretty, records, series_selection, table, trend
 
 
@@ -59,7 +59,12 @@ def _readiness_snapshot(w):
     if not w.load_entries:
         return
     latest_date = max(e.obs_date for e in w.load_entries.values())
-    pool_ids = sorted(set(w.athletes) | {e.athlete_id for e in w.load_entries.values()})
+    pool_ids = sorted(
+        {e.athlete_id for e in w.load_entries.values() if e.obs_date <= latest_date}
+        | {e.athlete_id for e in w.wellness_entries.values() if e.obs_date <= latest_date}
+        | {e.athlete_id for e in w.availability_entries.values() if e.obs_date <= latest_date}
+        | {ep.athlete_id for ep in w.injury_episodes.values() if ep.onset_date <= latest_date}
+    )
     global_athletes = set(st.session_state.get('global_athletes', []))
     global_squads = set(st.session_state.get('global_squads', []))
     if global_athletes:
@@ -71,49 +76,73 @@ def _readiness_snapshot(w):
                 p.team in global_squads or (p.squad_id in w.squads and w.squads[p.squad_id].name in global_squads)
             )
         ]
-    avail = squad_availability_summary(pool_ids, latest_date, w.availability_entries.values(), w.injury_episodes.values())
     pool_set = set(pool_ids)
+    scoped_load = [e for e in w.load_entries.values() if e.athlete_id in pool_set and e.obs_date <= latest_date]
+    scoped_avail = [e for e in w.availability_entries.values() if e.athlete_id in pool_set]
     scoped_episodes = [ep for ep in w.injury_episodes.values() if ep.athlete_id in pool_set]
+    avail = squad_availability_summary(pool_ids, latest_date, scoped_avail, scoped_episodes)
     inj = injury_summary(scoped_episodes, as_of=latest_date)
-    if any(e.srpe_au is not None for e in w.load_entries.values()):
+    if any(e.srpe_au is not None for e in scoped_load):
         metric = 'srpe_au'
-    elif any(e.total_distance_m is not None for e in w.load_entries.values()):
+    elif any(e.total_distance_m is not None for e in scoped_load):
         metric = 'total_distance_m'
     else:
         metric = 'duration_min'
     cfg = w.preferences.load_thresholds
-    flagged_acwr = 0
-    for aid in pool_ids:
+    summaries = {}
+    for aid in sorted({e.athlete_id for e in scoped_load}):
         open_inj = any(
-            ep.athlete_id == aid and ep.onset_date <= latest_date and (ep.rtp_date is None or ep.rtp_date > latest_date)
-            for ep in w.injury_episodes.values()
+            ep.athlete_id == aid and ep.onset_date <= latest_date and (ep.rtp_date is None or latest_date < ep.rtp_date)
+            for ep in scoped_episodes
         )
-        wl = compute_workload_series(
-            w.load_entries.values(), aid, metric=metric, as_of=latest_date,
-            thresholds=cfg, open_injury_active=open_inj,
+        summaries[aid] = compute_workload_series(
+            [e for e in scoped_load if e.athlete_id == aid],
+            aid,
+            metric=metric,
+            as_of=latest_date,
+            thresholds=cfg,
+            open_injury_active=open_inj,
         )
-        if wl.latest is not None and not wl.latest.warm_up and wl.latest.ewma_acwr is not None:
-            if wl.latest.ewma_acwr > cfg.acwr_high or wl.latest.ewma_acwr < cfg.acwr_low:
-                flagged_acwr += 1
+    flagged_count = len(flagged_athlete_ids(summaries, cfg))
+    is_real_sample = w.mode == 'real_sample'
+    inj_kpi_label = 'Open Complaints' if is_real_sample else 'Active Injury Episodes'
     with st.container(border=True):
         st.subheader('Physical Readiness & Workload Snapshot', anchor=False)
         avail_pct = f"{avail['availability_pct']:.0f}%" if avail['availability_pct'] is not None else '—'
         metrics([
             ('Squad Availability', avail_pct),
-            ('Flagged ACWR Count', flagged_acwr),
-            ('Active Injury Episodes', inj['open_count']),
+            ('Flagged ACWR Count', flagged_count),
+            (inj_kpi_label, inj['open_count']),
         ])
-        summary_msg = (
-            f"As of {latest_date.isoformat()}: {avail['available']}/{avail['roster']} athletes available "
-            f"({avail['explicit_available']} explicit, {avail['assumed_available']} assumed); "
-            f"{flagged_acwr} athlete(s) outside balanced EWMA ACWR bounds ({cfg.acwr_low:.2f}–{cfg.acwr_high:.2f}); "
-            f"{inj['open_count']} open injury episode(s)."
+        if not pool_ids:
+            summary_msg = (
+                'No daily load, wellness, availability, or complaint/injury records exist for the '
+                'currently filtered athlete/squad scope.'
+            )
+        else:
+            inj_text = (
+                f"{inj['open_count']} open self-reported complaint(s) (no clinical diagnoses, RTT, or RTP dates)"
+                if is_real_sample
+                else f"{inj['open_count']} open injury episode(s)"
+            )
+            summary_msg = (
+                f"As of {latest_date.isoformat()}: {avail['available']}/{avail['roster']} monitored athletes available "
+                f"({avail['explicit_available']} explicit, {avail['assumed_available']} assumed); "
+                f"{flagged_count} athlete(s) flagged for workload review "
+                f"(EWMA ACWR outside {cfg.acwr_low:.2f}–{cfg.acwr_elevated:.2f}, WoW ramp >{cfg.wow_ramp_pct:g}%, "
+                f"or monotony >{cfg.monotony_high:.1f}); {inj_text}."
+            )
+        caveat = (
+            'Descriptive monitoring snapshot only — SoccerMon complaint entries are self-reported without clinical '
+            'diagnoses or RTP dates. ACWR ratios, monotony, and flags do not predict injury or constitute medical diagnosis.'
+            if is_real_sample
+            else 'Descriptive monitoring snapshot only — ACWR ratios and availability flags do not predict injury or constitute medical diagnosis.'
         )
         st.html(
             '<div class="lab-guidance">'
             '<div class="lab-guidance-title">Executive Readiness Brief</div>'
             f'<div>{html.escape(summary_msg)}</div>'
-            '<div class="lab-guidance-caveat">Descriptive monitoring snapshot only — ACWR ratios and availability flags do not predict injury or constitute medical diagnosis.</div>'
+            f'<div class="lab-guidance-caveat">{html.escape(caveat)}</div>'
             '</div>'
         )
         page_link('workload', label='Open Load & Availability Hub', icon=':material/monitoring:')

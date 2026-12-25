@@ -1099,9 +1099,12 @@ def _write_summary_workbook(
         'Tests Tracked',
         'Confirmed Tests',
         'Latest Test Date',
-        'Availability',
-        'Availability Source',
     ]
+    if include_workload:
+        headers.extend([
+            'Availability',
+            'Availability Source',
+        ])
     if include_maturation:
         headers.extend([
             'RAE Quarter',
@@ -1139,9 +1142,12 @@ def _write_summary_workbook(
             len(snap['tests']),
             snap['confirmed_count'],
             latest_test_date,
-            snap['availability'].status,
-            snap['availability'].source,
         ]
+        if include_workload:
+            row.extend([
+                snap['availability'].status,
+                snap['availability'].source,
+            ])
         if include_maturation:
             mat = snap['maturation']
             gv = snap['growth_velocity']

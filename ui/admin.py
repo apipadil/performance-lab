@@ -4,6 +4,7 @@ from datetime import date
 
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from core.catalog import (
     BilateralPair,
@@ -98,6 +99,19 @@ def _catalog(w):
                 st.rerun()
 
 
+def _update_global_squads(transform) -> None:
+    if 'global_squads' not in st.session_state:
+        return
+    current = list(st.session_state['global_squads'])
+    updated = transform(current)
+    if updated == current:
+        return
+    try:
+        st.session_state['global_squads'] = updated
+    except StreamlitAPIException:
+        st.session_state['_pending_global_squads'] = updated
+
+
 def _squads_settings(w):
     st.subheader('Squads & Pathway')
     st.caption('Define Academy and Elite squads with pathway order (0 = youngest academy group through senior/first team).')
@@ -139,14 +153,20 @@ def _squads_settings(w):
                 raise ValueError('Squad ID already exists. Select it above to edit.')
             if any(s.name.casefold() == name.casefold() and s.squad_id != sid for s in w.squads.values()):
                 raise ValueError('Another squad already uses that name.')
+            old_name = existing.name if existing else ''
             w.squads[sid] = Squad(sid, name, sq_tier, sport, int(sq_order))
             for aid, ath in list(w.athletes.items()):
                 if ath.squad_id == sid:
                     w.athletes[aid] = replace(ath, team=name)
-            w.preferences = replace(
-                w.preferences,
-                teams=tuple(sorted(set(w.preferences.teams) | {s.name for s in w.squads.values()})),
-            )
+            updated_teams = {
+                (name if (old_name and t == old_name) else t)
+                for t in w.preferences.teams
+            } | {s.name for s in w.squads.values()}
+            w.preferences = replace(w.preferences, teams=tuple(sorted(t for t in updated_teams if t)))
+            if old_name and old_name != name:
+                _update_global_squads(
+                    lambda gs: list(dict.fromkeys((name if item == old_name else item) for item in gs))
+                )
             w.changed()
             persist_if_local(w)
         except ValueError as error:
@@ -157,10 +177,23 @@ def _squads_settings(w):
     if existing:
         ack_del = st.checkbox(f'Confirm removing squad {existing.name} (athletes stay in roster as unassigned)', key=f'sq_del_ack_{tag}_{w.revision}')
         if st.button('Remove squad', disabled=not ack_del, key=f'btn_del_sq_{tag}'):
+            old_name = existing.name
             del w.squads[choice]
+            for bid, bat in list(w.batteries.items()):
+                if bat.squad_id == choice:
+                    w.batteries[bid] = replace(bat, squad_id='')
             for aid, ath in list(w.athletes.items()):
-                if ath.squad_id == choice:
-                    w.athletes[aid] = replace(ath, squad_id='')
+                if ath.squad_id == choice or ath.team == old_name:
+                    w.athletes[aid] = replace(
+                        ath,
+                        squad_id='' if ath.squad_id == choice else ath.squad_id,
+                        team='',
+                    )
+            w.preferences = replace(
+                w.preferences,
+                teams=tuple(sorted(t for t in w.preferences.teams if t != old_name)),
+            )
+            _update_global_squads(lambda gs: [item for item in gs if item != old_name])
             w.changed()
             persist_if_local(w)
             st.toast('Squad removed', icon=':material/delete:')

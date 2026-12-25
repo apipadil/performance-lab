@@ -807,7 +807,7 @@ def data_page(w: Workspace, rows, reset):
             issue_table(load_val)
             if load_val.valid:
                 load_ack = st.checkbox('I reviewed the load validation table; import valid sessions.', value=False,
-                                       key=f'load_ack_{uploaded_load.file_id}_{w.revision}') if load_val.issues else True
+                                       key=f'load_ack_{uploaded_load.file_id}_{int(merge_gps)}_{w.revision}') if load_val.issues else True
                 if st.button('Import load entries', type='primary', disabled=not load_ack, key='btn_import_load'):
                     try:
                         w.add_load_entries(load_val.valid, merge_gps=merge_gps)

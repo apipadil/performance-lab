@@ -125,6 +125,13 @@ def shared_filters(w: Workspace):
         squad_names = [s.name for s in sorted(w.squads.values(), key=lambda s: (s.pathway_order, s.name))]
         extra_teams = sorted({a.team for a in w.athletes.values() if a.team and a.team not in squad_names})
         squad_options = [*squad_names, *extra_teams]
+        pending_gs = st.session_state.pop('_pending_global_squads', None)
+        if pending_gs is not None:
+            st.session_state['global_squads'] = [item for item in pending_gs if item in squad_options]
+        elif 'global_squads' in st.session_state:
+            cleaned_gs = [item for item in st.session_state['global_squads'] if item in squad_options]
+            if cleaned_gs != list(st.session_state['global_squads']):
+                st.session_state['global_squads'] = cleaned_gs
         squads = st.multiselect('Filter squads / teams', squad_options, key='global_squads')
         athletes = st.multiselect('Filter athlete IDs', w.ids(), key='global_athletes')
         categories = st.multiselect('Filter categories', options(w.catalog[row.series].category for row in data), key='global_categories')

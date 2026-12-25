@@ -263,17 +263,28 @@ workload_page(st.session_state['w'], list(st.session_state['w'].rows.values()))
 """
     at = AppTest.from_string(script, default_timeout=15).run()
     assert not at.exception
-    # Submit availability form
+    # Initial availability: 7/8 = 87.5% (U15-03 has open INJ-002), 1 active injury
+    init_metrics = {m.label: m.value for m in at.metric}
+    assert init_metrics['Squad Availability'] == '87.5%'
+    assert init_metrics['Active Injuries'] == '1'
+
+    # Submit availability form — rerun must immediately refresh KPIs and render flash notice
     avail_btn = next(b for b in at.button if 'Save availability' in b.label)
     avail_sel = next(s for s in at.selectbox if s.key == 'wl_avail_status')
     avail_sel.select('Modified')
     avail_btn.click().run()
     assert not at.exception
+    after_avail = {m.label: m.value for m in at.metric}
+    assert after_avail['Squad Availability'] == '75.0%'
+    assert any('Saved availability' in s.value for s in at.success)
 
-    # Submit new injury episode form
+    # Submit new injury episode form — rerun must immediately refresh Active Injuries count
     inj_btn = next(b for b in at.button if 'Log injury episode' in b.label)
     inj_btn.click().run()
     assert not at.exception
+    after_inj = {m.label: m.value for m in at.metric}
+    assert after_inj['Active Injuries'] == '2'
+    assert any('Logged episode' in s.value for s in at.success)
 
     reloaded = load_workspace(Path(db_file))
     assert any(e.status == 'Modified' for e in reloaded.availability_entries.values())
@@ -769,6 +780,211 @@ def test_daily_load_quick_entry_srpe_partial_edit_and_gps_only_preserve():
     gps_manual = _build_batch_load_entry(day, 'U15-01', 'Training', 'Main', None, None, 5100.0, manual_srpe)
     assert gps_manual.srpe_au == 320.0
     assert gps_manual.total_distance_m == 5100.0
+
+
+def test_overview_readiness_snapshot_matches_workload_on_real_sample():
+    ov_script = """
+from core.samples import load_real_sample_workspace
+from ui.common import shared_filters
+from ui.analytics import overview
+
+w = load_real_sample_workspace()
+rows = shared_filters(w)
+overview(w, rows)
+"""
+    wl_script = """
+from core.samples import load_real_sample_workspace
+from ui.workload import workload_page
+
+w = load_real_sample_workspace()
+workload_page(w, list(w.rows.values()))
+"""
+    at_ov = AppTest.from_string(ov_script, default_timeout=20).run()
+    at_wl = AppTest.from_string(wl_script, default_timeout=20).run()
+    assert not at_ov.exception
+    assert not at_wl.exception
+
+    ov_metrics = {m.label: m.value for m in at_ov.metric}
+    wl_metrics = {m.label: m.value for m in at_wl.metric}
+    assert ov_metrics['Squad Availability'] == '94%'
+    assert wl_metrics['Squad Availability'] == '97.5%'
+    assert ov_metrics['Open Complaints'] == '16'
+    assert wl_metrics['Open Complaints'] == '16'
+    assert 'Active Injury Episodes' not in ov_metrics
+    assert ov_metrics['Flagged ACWR Count'] == wl_metrics['Athletes Flagged'] == '11'
+
+    # Scoping Load & Availability to SoccerMon Team A matches Overview's monitored cohort (17/18 = 94.4%)
+    at_wl.selectbox(key='wl_squad_scope').select('SM-TEAM-A').run()
+    assert not at_wl.exception
+    wl_sm_metrics = {m.label: m.value for m in at_wl.metric}
+    assert wl_sm_metrics['Squad Availability'] == '94.4%'
+    assert wl_sm_metrics['Athletes Flagged'] == '11'
+    assert wl_sm_metrics['Open Complaints'] == '16'
+
+    ov_html = ' '.join(el.body for el in at_ov.get('html') if hasattr(el, 'body'))
+    assert '17/18 monitored athletes available' in ov_html
+    assert '39/40' not in ov_html
+    assert 'self-reported' in ov_html.lower()
+
+    # Scoping solely to tracking-only SkillCorner squad yields empty monitoring pool
+    at_ov.multiselect(key='global_squads').select('A-League Men (SkillCorner Open Data)').run()
+    assert not at_ov.exception
+    sc_metrics = {m.label: m.value for m in at_ov.metric}
+    assert sc_metrics['Squad Availability'] == '—'
+    assert sc_metrics['Flagged ACWR Count'] == '0'
+    assert sc_metrics['Open Complaints'] == '0'
+
+
+def test_flagged_athlete_ids_excludes_inactive_and_missing_metric():
+    from core.catalog import LoadThresholds
+    from core.workload import DailyWorkloadPoint, WorkloadSummary, active_workload_review_reasons, flagged_athlete_ids
+
+    cfg = LoadThresholds()
+    day = date(2026, 9, 1)
+
+    def _summary(aid: str, *, acwr=1.0, wow=0.0, mono=1.0, inactive=False, missing=False, warm_up=False):
+        pt = DailyWorkloadPoint(
+            obs_date=day,
+            daily_load=None if missing else 100.0,
+            sessions_count=1,
+            missing_metric=missing,
+            ewma_acute=100.0,
+            ewma_chronic=100.0,
+            ewma_acwr=acwr,
+            uncoupled_acwr=acwr,
+            weekly_load=700.0,
+            prev_weekly_load=700.0,
+            wow_delta_au=0.0,
+            wow_delta_pct=wow,
+            monotony=mono,
+            strain=700.0,
+            warm_up=warm_up,
+            flags=('High Acute Spike (> 1.50)',),
+        )
+        return WorkloadSummary(aid, 'srpe_au', day, (pt,), 1 if missing else 0, inactive, pt)
+
+    summaries = {
+        'INACTIVE': _summary('INACTIVE', acwr=1.80, wow=40.0, mono=2.5, inactive=True),
+        'MISSING': _summary('MISSING', acwr=1.80, wow=40.0, mono=2.5, missing=True),
+        'WARMUP_ACWR': _summary('WARMUP_ACWR', acwr=1.80, wow=5.0, mono=1.2, warm_up=True),
+        'SPIKE': _summary('SPIKE', acwr=1.65),
+        'RAMP': _summary('RAMP', wow=25.0),
+        'MONO': _summary('MONO', mono=2.3),
+        'OK': _summary('OK'),
+    }
+    assert active_workload_review_reasons(summaries['INACTIVE'], cfg) == ()
+    assert active_workload_review_reasons(summaries['MISSING'], cfg) == ()
+    assert active_workload_review_reasons(summaries['WARMUP_ACWR'], cfg) == ()
+    assert flagged_athlete_ids(summaries, cfg) == {'SPIKE', 'RAMP', 'MONO'}
+
+
+def test_load_csv_ack_key_includes_merge_gps():
+    script = """
+import streamlit as st
+from core.data import Workspace
+from ui.operations import data_page
+
+class _FakeUpload:
+    file_id = 'fid123'
+    name = 'load.csv'
+    def getvalue(self):
+        return (
+            b'date,athlete_id,session_type,session_label,duration_min,rpe,total_distance_m\\n'
+            b'2026-09-01,ATH-1,Training,AM,60,6,5000\\n'
+            b'2026-09-01,ATH-2,Training,AM,-10,6,5000\\n'
+        )
+
+orig_uploader = st.file_uploader
+def _fake_uploader(label, *args, **kwargs):
+    if 'Training Load CSV' in label:
+        return _FakeUpload()
+    return None
+
+st.file_uploader = _fake_uploader
+try:
+    data_page(Workspace(mode='memory'), [], lambda demo=False: None)
+finally:
+    st.file_uploader = orig_uploader
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    ack_off = next(c for c in at.checkbox if c.key and c.key.startswith('load_ack_'))
+    assert ack_off.key == 'load_ack_fid123_0_0'
+    ack_off.check().run()
+    assert next(c for c in at.checkbox if c.key == 'load_ack_fid123_0_0').value is True
+
+    # Toggling merge_gps must produce a distinct unchecked acknowledgment key
+    at.checkbox(key='load_merge_gps').check().run()
+    assert not at.exception
+    ack_on = next(c for c in at.checkbox if c.key and c.key.startswith('load_ack_'))
+    assert ack_on.key == 'load_ack_fid123_1_0'
+    assert ack_on.value is False
+
+
+def test_squad_rename_and_removal_clean_all_references(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    # Add a fallback athlete matching by team string without squad_id
+    w.athletes['U15-FB'] = Athlete('U15-FB', 'Fallback Player', 'Football', 'U-15', 'MF', squad_id='')
+    save_workspace(w)
+    db_file = str(Path(w.db_path).resolve())
+
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.common import shared_filters
+from ui.admin import settings
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+if 'init_gs' not in st.session_state:
+    st.session_state['global_squads'] = ['U-15']
+    st.session_state['init_gs'] = True
+w = st.session_state['w']
+shared_filters(w)
+settings(w)
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    assert at.session_state['global_squads'] == ['U-15']
+
+    # Rename U-15 -> U-15A via Squads & Pathway
+    at.radio(key='settings_section').set_value('Squads & Pathway').run()
+    at.selectbox(key='set_sq_target').select('u15').run()
+    at.text_input(key='sq_name_u15').set_value('U-15A')
+    next(b for b in at.button if b.label == 'Save squad').click().run()
+    assert not at.exception
+    assert not at.error
+
+    renamed = load_workspace(Path(db_file))
+    assert renamed.squads['u15'].name == 'U-15A'
+    assert renamed.athletes['U15-01'].team == 'U-15A'
+    assert 'U-15' not in renamed.preferences.teams
+    assert 'U-15A' in renamed.preferences.teams
+    assert at.session_state['global_squads'] == ['U-15A']
+
+    # Restore team name on fallback athlete to test removal team-fallback cleanup
+    at.session_state['w'].athletes['U15-FB'] = replace(
+        at.session_state['w'].athletes['U15-FB'], team='U-15A'
+    )
+    save_workspace(at.session_state['w'])
+    linked_batteries = [bid for bid, bat in renamed.batteries.items() if bat.squad_id == 'u15']
+
+    # Remove u15
+    ack_cb = next(c for c in at.checkbox if c.key and c.key.startswith('sq_del_ack_u15_'))
+    ack_cb.check().run()
+    at.button(key='btn_del_sq_u15').click().run()
+    assert not at.exception
+
+    removed = load_workspace(Path(db_file))
+    assert 'u15' not in removed.squads
+    for bid in linked_batteries:
+        assert removed.batteries[bid].squad_id == ''
+    assert removed.athletes['U15-01'].squad_id == ''
+    assert removed.athletes['U15-01'].team == ''
+    assert removed.athletes['U15-FB'].team == ''
+    assert 'U-15A' not in removed.preferences.teams
+    assert at.session_state['global_squads'] == []
 
 
 

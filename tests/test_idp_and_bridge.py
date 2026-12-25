@@ -290,3 +290,21 @@ def test_idp_pdf_squad_availability_includes_team_fallback_members():
     assert 'Squad 1/1 avail.' not in text
 
 
+def test_squad_summary_xlsx_gates_availability_on_include_workload():
+    w = _academy_workspace()
+    with_wl = build_squad_batch_zip(w, 'U-17', include_workload=True, as_of=date(2026, 9, 1))
+    with ZipFile(BytesIO(with_wl)) as zf:
+        headers_with = [cell.value for cell in load_workbook(BytesIO(zf.read('squad_summary.xlsx')))['Summary'][1]]
+    assert 'Availability' in headers_with
+    assert 'Availability Source' in headers_with
+    assert 'EWMA ACWR' in headers_with
+
+    without_wl = build_squad_batch_zip(w, 'U-17', include_workload=False, as_of=date(2026, 9, 1))
+    with ZipFile(BytesIO(without_wl)) as zf:
+        headers_without = [cell.value for cell in load_workbook(BytesIO(zf.read('squad_summary.xlsx')))['Summary'][1]]
+    assert 'Availability' not in headers_without
+    assert 'Availability Source' not in headers_without
+    assert 'EWMA ACWR' not in headers_without
+    assert '7d Load' not in headers_without
+
+

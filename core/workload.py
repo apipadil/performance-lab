@@ -300,6 +300,38 @@ def compute_workload_series(
     )
 
 
+def active_workload_review_reasons(summary: WorkloadSummary, thresholds: LoadThresholds) -> tuple[str, ...]:
+    """Return active descriptive review flag codes, excluding inactive (>42d) and missing-metric days."""
+    pt = summary.latest
+    if pt is None or summary.inactive_over_42d or pt.missing_metric:
+        return ()
+    reasons: list[str] = []
+    if not pt.warm_up and pt.ewma_acwr is not None:
+        if pt.ewma_acwr > thresholds.acwr_high:
+            reasons.append('acwr_high')
+        elif pt.ewma_acwr > thresholds.acwr_elevated:
+            reasons.append('acwr_elevated')
+        elif pt.ewma_acwr < thresholds.acwr_low:
+            reasons.append('acwr_low')
+    if pt.wow_delta_pct is not None and pt.wow_delta_pct > thresholds.wow_ramp_pct:
+        reasons.append('wow_ramp')
+    if pt.monotony is not None and pt.monotony > thresholds.monotony_high:
+        reasons.append('monotony_high')
+    return tuple(reasons)
+
+
+def flagged_athlete_ids(
+    summaries: dict[str, WorkloadSummary],
+    thresholds: LoadThresholds,
+) -> set[str]:
+    """Return athlete IDs with at least one active workload review flag (ACWR, WoW ramp, or monotony)."""
+    return {
+        aid
+        for aid, summary in summaries.items()
+        if active_workload_review_reasons(summary, thresholds)
+    }
+
+
 def compute_wellness_zscores(
     wellness_entries: Iterable[WellnessEntry],
     athlete_id: str,
