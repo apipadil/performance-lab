@@ -285,3 +285,178 @@ def test_lab_css_contains_workload_and_academy_nav_icons():
     assert '[href$="/workload"]' in css
     assert '[href$="/academy"]' in css
     assert '/app/static/' in css
+
+
+def test_injury_update_form_switch_does_not_leak_stale_state(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.workload import workload_page
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+workload_page(st.session_state['w'], list(st.session_state['w'].rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    # Initial selection INJ-001 is closed with RTT, RTP, and clearance=True
+    assert next(s for s in at.selectbox if s.key == 'wl_inj_edit_id').value == 'INJ-001'
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_has_rtt_INJ-001').value is True
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_has_rtp_INJ-001').value is True
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_clear_INJ-001').value is True
+
+    # Switch to open episode INJ-002 — fresh namespaced widgets must reflect INJ-002 defaults
+    next(s for s in at.selectbox if s.key == 'wl_inj_edit_id').select('INJ-002').run()
+    assert not at.exception
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_has_rtt_INJ-002').value is False
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_has_rtp_INJ-002').value is False
+    assert next(c for c in at.checkbox if c.key == 'wl_edit_clear_INJ-002').value is False
+
+    # Submitting update on INJ-002 must preserve None/None/False and leave INJ-001 closed
+    next(b for b in at.button if 'Update injury episode' in b.label).click().run()
+    assert not at.exception
+    reloaded = load_workspace(Path(db_file))
+    assert reloaded.injury_episodes['INJ-002'].rtt_date is None
+    assert reloaded.injury_episodes['INJ-002'].rtp_date is None
+    assert reloaded.injury_episodes['INJ-002'].clinical_clearance_noted is False
+    assert reloaded.injury_episodes['INJ-001'].rtp_date is not None
+    assert reloaded.injury_episodes['INJ-001'].clinical_clearance_noted is True
+
+
+def test_bilateral_chart_hovertemplate_has_no_double_braces(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.workload import workload_page
+
+w = load_workspace(Path(r"{db_file}"))
+workload_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    charts = at.get('plotly_chart')
+    assert charts
+    for el in charts:
+        spec = el.proto.spec if hasattr(el.proto, 'spec') else str(el.proto)
+        assert '{{' not in spec
+
+
+def test_biobanding_tab_flags_unconfirmed_anthro_protocol(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    w.confirmed.discard(('Height', 'cm'))
+    save_workspace(w)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.academy import academy_page
+
+w = load_workspace(Path(r"{db_file}"))
+academy_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    next(s for s in at.selectbox if s.key == 'acad_squad_select').select('u15').run()
+    assert not at.exception
+    assert any('bio-band' in warn.value.lower() and 'unconfirmed' in warn.value.lower() for warn in at.warning)
+    assert any('rapid-growth velocity alerts are disabled' in warn.value.lower() for warn in at.warning)
+
+    # Enable bio-banded peer table and confirm Maturation Status column shows Unconfirmed with no pooled stats
+    next(c for c in at.checkbox if c.key == 'acad_bb_confirm').check().run()
+    assert not at.exception
+    dfs = at.dataframe
+    assert any('Maturation Status' in df.value.columns for df in dfs)
+    bb_df = next(df.value for df in dfs if 'Maturation Status' in df.value.columns)
+    assert set(bb_df['Maturation Status']) == {'Unconfirmed'}
+    assert bb_df['Band Median'].isna().all()
+    assert bb_df['Within-Band Pct'].isna().all()
+
+
+def test_growth_warning_scopes_to_sitting_or_mass_when_height_confirmed(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    w.confirmed.discard(('Sitting Height', 'cm'))
+    save_workspace(w)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.academy import academy_page
+
+w = load_workspace(Path(r"{db_file}"))
+academy_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    next(s for s in at.selectbox if s.key == 'acad_squad_select').select('u15').run()
+    assert not at.exception
+    assert any('sitting height or body mass' in warn.value.lower() for warn in at.warning)
+    assert not any('rapid-growth velocity alerts are disabled' in warn.value.lower() for warn in at.warning)
+
+
+def test_pathway_focal_athlete_direction_wording(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.academy import academy_page
+
+w = load_workspace(Path(r"{db_file}"))
+academy_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+
+    # Higher-is-better: CMJ (U15-01 = 32.00 cm vs U-17 median = 38.25 cm -> below by 6.25, needs +6.25)
+    next(s for s in at.selectbox if s.key == 'acad_pathway_test').select(('Countermovement Jump', 'cm')).run()
+    next(s for s in at.selectbox if s.key == 'acad_pathway_focal').select('U15-01').run()
+    assert not at.exception
+    html_text = ' '.join(el.body for el in at.get('html') if hasattr(el, 'body'))
+    assert '6.25 cm below U-17 median' in html_text
+    assert 'needs +6.25 cm to match' in html_text
+
+    # Lower-is-better: 10 m Sprint (U15-01 = 1.88 s vs U-17 median = 1.79 s -> slower by 0.09, needs -0.09)
+    next(s for s in at.selectbox if s.key == 'acad_pathway_test').select(('10 m Sprint', 's')).run()
+    next(s for s in at.selectbox if s.key == 'acad_pathway_focal').select('U15-01').run()
+    assert not at.exception
+    html_text = ' '.join(el.body for el in at.get('html') if hasattr(el, 'body'))
+    assert '0.09 s slower than U-17 median' in html_text
+    assert 'needs -0.09 s to match' in html_text
+
+
+def test_missing_metric_latest_day_not_flagged_as_spike_in_guidance(tmp_path):
+    w = create_local_workspace('Missing Latest Test', preset='football_academy_elite', root=tmp_path)
+    w.athletes['ATH-01'] = Athlete('ATH-01', 'One', 'Football', 'U-17', 'MF', squad_id='u17')
+    start = date(2026, 8, 1)
+    for offset in range(30):
+        day = start + timedelta(days=offset)
+        srpe = 1200.0 if offset >= 26 else 300.0
+        entry = LoadEntry(day, 'ATH-01', 'Training', 'AM', duration_min=60.0, rpe=srpe / 60.0, srpe_au=srpe)
+        w.load_entries[entry.key] = entry
+    # Day 31: GPS-only session with srpe_au=None -> carried-forward ewma_acwr > 1.50 must NOT fire spike guidance
+    missing_day = start + timedelta(days=30)
+    gps_only = LoadEntry(missing_day, 'ATH-01', 'Training', 'AM', total_distance_m=5100.0)
+    w.load_entries[gps_only.key] = gps_only
+    save_workspace(w)
+    db_file = str(Path(w.db_path).resolve())
+
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.workload import workload_page
+
+w = load_workspace(Path(r"{db_file}"))
+workload_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    metric_map = {m.label: m.value for m in at.metric}
+    assert metric_map['Athletes Flagged'] == '0'
+    html_text = ' '.join(el.body for el in at.get('html') if hasattr(el, 'body')).lower()
+    assert 'acute workload spike' not in html_text
+    assert 'no active acwr or monotony flags' in html_text

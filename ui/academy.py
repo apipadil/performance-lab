@@ -136,10 +136,16 @@ def _render_growth_tab(
     )
 
     if not all_confirmed:
-        st.warning(
-            'One or more anthropometric protocols (Height, Sitting Height, Body Mass) are unconfirmed or using a static profile fallback. '
-            'Connecting trend lines and rapid-growth alerts are disabled until dated protocols are confirmed in Settings.'
-        )
+        if not height_confirmed:
+            st.warning(
+                'One or more anthropometric protocols (Height, Sitting Height, Body Mass) are unconfirmed or using a static profile fallback. '
+                'Maturation trend lines and rapid-growth velocity alerts are disabled until dated protocols are confirmed in Settings.'
+            )
+        else:
+            st.warning(
+                'One or more anthropometric protocols (Sitting Height or Body Mass) are unconfirmed or using a static profile fallback. '
+                'Maturation trend lines are disabled until all required dated protocols are confirmed in Settings.'
+            )
 
     rapid_alerts = [v for v in velocities if v.rapid_growth_flag]
     if rapid_alerts:
@@ -303,11 +309,13 @@ def _render_biobanding_rae_tab(
     q1_pct = f'{100.0 * rae["Q1"] / known_dob_n:.0f}%' if known_dob_n else '—'
     q4_pct = f'{100.0 * rae["Q4"] / known_dob_n:.0f}%' if known_dob_n else '—'
 
-    latest_bands: dict[str, tuple[str, str]] = {}
+    latest_bands: dict[str, tuple[str, str, bool]] = {}
     for athlete in squad_athletes:
         hist = longitudinal_maturation_history(athlete, [r for r in rows if r.athlete_id == athlete.athlete_id], comparable_confirmed)
         if hist:
-            latest_bands[athlete.athlete_id] = (_normalize_band(hist[-1].bio_band), hist[-1].method)
+            latest_bands[athlete.athlete_id] = (_normalize_band(hist[-1].bio_band), hist[-1].method, hist[-1].protocol_confirmed)
+
+    unconfirmed_band_ids = sorted(aid for aid, (_, _, ok) in latest_bands.items() if not ok)
 
     metrics(
         [
@@ -317,6 +325,13 @@ def _render_biobanding_rae_tab(
             ('Bio-Banded Athletes', str(len(latest_bands))),
         ]
     )
+
+    if unconfirmed_band_ids:
+        st.warning(
+            f'Unconfirmed anthropometric protocol or static anthro_measured_date fallback for {len(unconfirmed_band_ids)} '
+            f'athlete(s) ({", ".join(unconfirmed_band_ids[:6])}{"…" if len(unconfirmed_band_ids) > 6 else ""}). '
+            'Their bio-band estimates are labeled Unconfirmed and excluded from pooled peer statistics until protocols are confirmed in Settings.'
+        )
 
     c1, c2 = st.columns(2)
     with c1:
@@ -330,7 +345,7 @@ def _render_biobanding_rae_tab(
     with c2:
         st.subheader('Bio-band distribution', anchor=False)
         band_counts = {
-            band: sum(1 for b, _ in latest_bands.values() if b == band)
+            band: sum(1 for b, _, _ in latest_bands.values() if b == band)
             for band in ('Pre-PHV', 'Circa-PHV', 'Post-PHV')
         }
         not_est = len(squad_athletes) - len(latest_bands)
@@ -340,6 +355,8 @@ def _render_biobanding_rae_tab(
         bfig = bar_figure(bdf, x='Bio-Band', y='Athletes')
         _transparent_layout(bfig)
         chart(bfig, 'acad_bioband_chart', 290)
+        if unconfirmed_band_ids:
+            st.caption(f'Includes {len(unconfirmed_band_ids)} unconfirmed estimate(s) pending protocol confirmation.')
 
     st.subheader('Bio-banded peer benchmark (optional)', anchor=False)
     confirmed_series = sorted(
@@ -364,7 +381,7 @@ def _render_biobanding_rae_tab(
     latest_test = latest_per_athlete(test_rows)
     by_band: dict[str, list[tuple[str, Result]]] = {}
     for aid, row in latest_test.items():
-        band, _ = latest_bands[aid]
+        band, _, _ = latest_bands[aid]
         by_band.setdefault(band, []).append((aid, row))
 
     d = w.preferences.decimals
@@ -373,8 +390,9 @@ def _render_biobanding_rae_tab(
     for band in ('Pre-PHV', 'Circa-PHV', 'Post-PHV'):
         members = by_band.get(band, [])
         for aid, row in sorted(members, key=lambda item: item[0]):
-            peers = [other.value for oid, other in members if oid != aid]
-            valid = len(peers) >= w.preferences.minimum_cohort
+            _, method, band_ok = latest_bands[aid]
+            peers = [other.value for oid, other in members if oid != aid and latest_bands[oid][2]]
+            valid = band_ok and len(peers) >= w.preferences.minimum_cohort
             stats = describe(peers) if valid else None
             pct = percentile(row.value, peers) if valid else None
             if pct is not None and direction == 'lower':
@@ -383,10 +401,11 @@ def _render_biobanding_rae_tab(
                 {
                     'Athlete': aid,
                     'Bio-Band': band,
-                    'Method': latest_bands[aid][1],
+                    'Method': method,
+                    'Maturation Status': 'Confirmed' if band_ok else 'Unconfirmed',
                     'Date': row.date.isoformat(),
                     f'Result ({chosen[1]})': round(row.value, d),
-                    'Band Peers': len(peers),
+                    'Band Peers': len(peers) if band_ok else 0,
                     'Band Mean': round(stats.mean, d) if stats and stats.mean is not None else None,
                     'Band Median': round(stats.median, d) if stats and stats.median is not None else None,
                     'Within-Band Pct': round(pct, 1) if pct is not None else None,
@@ -395,7 +414,7 @@ def _render_biobanding_rae_tab(
     if out:
         table(pd.DataFrame(out))
         st.caption(
-            f'Peer statistics exclude the focal athlete and require ≥ {w.preferences.minimum_cohort} peers inside the same bio-band. '
+            f'Peer statistics include confirmed bio-band estimates only, exclude the focal athlete, and require ≥ {w.preferences.minimum_cohort} confirmed peers inside the same bio-band. '
             'Percentile reflects direction-adjusted standing (raw percentile for neutral tests; 0–100, descriptive only).'
         )
 
@@ -571,9 +590,22 @@ def _render_pathway_tab(
         matching_idx = next((i for i, b in enumerate(benchmarks) if b['squad_id'] == focal_squad_id), None)
         if matching_idx is not None and matching_idx < len(benchmarks) - 1:
             nxt = benchmarks[matching_idx + 1]
-            delta = nxt['median'] - focal_rec.value
+            diff = focal_rec.value - nxt['median']
+            needed = nxt['median'] - focal_rec.value
+            if abs(diff) < 1e-12:
+                relation = f'matches {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit})'
+            elif direction == 'lower':
+                if diff < 0:
+                    relation = f'{abs(diff):.{d}f} {unit} faster than {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit})'
+                else:
+                    relation = f'{abs(diff):.{d}f} {unit} slower than {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit}; needs {needed:+.{d}f} {unit} to match)'
+            else:
+                if diff > 0:
+                    relation = f'{abs(diff):.{d}f} {unit} above {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit})'
+                else:
+                    relation = f'{abs(diff):.{d}f} {unit} below {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit}; needs {needed:+.{d}f} {unit} to match)'
             guidance_parts.append(
-                f'Focal athlete {focal_choice} ({pretty(focal_rec.value, d)} {unit}) sits {delta:+.{d}f} {unit} vs {nxt["squad"]} median ({pretty(nxt["median"], d)} {unit}).'
+                f'Focal athlete {focal_choice} ({pretty(focal_rec.value, d)} {unit}) is {relation}.'
             )
         elif matching_idx is not None:
             guidance_parts.append(f'Focal athlete {focal_choice} ({pretty(focal_rec.value, d)} {unit}) is in the top benchmarked squad ({benchmarks[matching_idx]["squad"]}).')

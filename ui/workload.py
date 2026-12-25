@@ -206,17 +206,18 @@ def _render_squad_acwr(
                 inactive_count += 1
             if pt.weekly_load is not None:
                 weekly_loads.append(pt.weekly_load)
-            if not pt.warm_up and not summary.inactive_over_42d and pt.ewma_acwr is not None:
-                if pt.ewma_acwr > cfg.acwr_high:
-                    spike_ids.append(aid)
-                elif pt.ewma_acwr > cfg.acwr_elevated:
-                    elevated_ids.append(aid)
-                elif pt.ewma_acwr < cfg.acwr_low:
-                    under_ids.append(aid)
-            if pt.wow_delta_pct is not None and pt.wow_delta_pct > cfg.wow_ramp_pct:
-                ramp_ids.append(aid)
-            if pt.monotony is not None and pt.monotony > cfg.monotony_high:
-                monotony_ids.append(aid)
+            if not pt.missing_metric:
+                if not pt.warm_up and not summary.inactive_over_42d and pt.ewma_acwr is not None:
+                    if pt.ewma_acwr > cfg.acwr_high:
+                        spike_ids.append(aid)
+                    elif pt.ewma_acwr > cfg.acwr_elevated:
+                        elevated_ids.append(aid)
+                    elif pt.ewma_acwr < cfg.acwr_low:
+                        under_ids.append(aid)
+                if pt.wow_delta_pct is not None and pt.wow_delta_pct > cfg.wow_ramp_pct:
+                    ramp_ids.append(aid)
+                if pt.monotony is not None and pt.monotony > cfg.monotony_high:
+                    monotony_ids.append(aid)
             if any(f != 'Missing Metric' for f in flags):
                 flagged_ids.add(aid)
             if pt.ewma_acwr is not None:
@@ -803,7 +804,7 @@ def _render_bilateral_tab(w: Workspace, rows: list[Result], athlete_ids: list[st
             marker=dict(size=8, color=['#d84a6d' if (both_ok and p.review_flag) else '#397ff2' for p in sub_pts]),
             customdata=[[p.left_value, p.right_value, p.lsi_pct, p.dominant] for p in sub_pts],
             hovertemplate=(
-                '%{{x}}<br>Asymmetry: %{{y:.1f}}%<br>'
+                '%{x}<br>Asymmetry: %{y:.1f}%<br>'
                 f'Left: %{{customdata[0]:.{d}f}} {pair.unit}<br>'
                 f'Right: %{{customdata[1]:.{d}f}} {pair.unit}<br>'
                 'LSI: %{customdata[2]:.1f}%<br>Stronger: %{customdata[3]}<extra></extra>'
@@ -996,20 +997,20 @@ def _render_availability_and_injury_tab(
         if w.injury_episodes:
             with st.expander('Update / close existing injury episode', expanded=False):
                 ep_ids = sorted(w.injury_episodes)
-                with st.form('wl_inj_update_form', clear_on_submit=False):
-                    edit_id = st.selectbox(
-                        'Episode',
-                        ep_ids,
-                        format_func=lambda k: f'{k} · {w.injury_episodes[k].athlete_id} ({w.injury_episodes[k].onset_date.isoformat()})',
-                        key='wl_inj_edit_id',
-                    )
-                    ep = w.injury_episodes[edit_id]
+                edit_id = st.selectbox(
+                    'Episode',
+                    ep_ids,
+                    format_func=lambda k: f'{k} · {w.injury_episodes[k].athlete_id} ({w.injury_episodes[k].onset_date.isoformat()})',
+                    key='wl_inj_edit_id',
+                )
+                ep = w.injury_episodes[edit_id]
+                with st.form(f'wl_inj_update_form_{edit_id}', clear_on_submit=False):
                     e_c1, e_c2 = st.columns(2)
-                    set_rtt = e_c1.checkbox('Update/set RTT date', value=ep.rtt_date is not None, key='wl_edit_has_rtt')
-                    edit_rtt = e_c1.date_input('RTT date', value=ep.rtt_date or ep.onset_date, key='wl_edit_rtt')
-                    set_rtp = e_c2.checkbox('Close with RTP date', value=ep.rtp_date is not None, key='wl_edit_has_rtp')
-                    edit_rtp = e_c2.date_input('RTP date', value=ep.rtp_date or as_of, key='wl_edit_rtp')
-                    edit_clear = st.checkbox('Clinical clearance noted', value=ep.clinical_clearance_noted, key='wl_edit_clear')
+                    set_rtt = e_c1.checkbox('Update/set RTT date', value=ep.rtt_date is not None, key=f'wl_edit_has_rtt_{edit_id}')
+                    edit_rtt = e_c1.date_input('RTT date', value=ep.rtt_date or ep.onset_date, key=f'wl_edit_rtt_{edit_id}')
+                    set_rtp = e_c2.checkbox('Close with RTP date', value=ep.rtp_date is not None, key=f'wl_edit_has_rtp_{edit_id}')
+                    edit_rtp = e_c2.date_input('RTP date', value=ep.rtp_date or as_of, key=f'wl_edit_rtp_{edit_id}')
+                    edit_clear = st.checkbox('Clinical clearance noted', value=ep.clinical_clearance_noted, key=f'wl_edit_clear_{edit_id}')
                     if st.form_submit_button('Update injury episode'):
                         rtt_val = edit_rtt if set_rtt else None
                         rtp_val = edit_rtp if set_rtp else None
