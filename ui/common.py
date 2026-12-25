@@ -48,7 +48,14 @@ def style():
 
 
 def page_link(path, **kwargs):
-    st.page_link(st.session_state['_navigation'][path], **kwargs)
+    nav = st.session_state.get('_navigation')
+    if isinstance(nav, dict) and path in nav:
+        st.page_link(nav[path], **kwargs)
+
+
+def is_read_only(w: Workspace) -> bool:
+    """Return True when the workspace is a read-only demo or real open-data sample."""
+    return bool(w.demo or w.mode == 'real_sample')
 
 
 def bar_figure(data, **kwargs):
@@ -115,6 +122,10 @@ def shared_filters(w: Workspace):
         def options(values):
             return sorted(set(values))
         st.caption('Empty selections mean all. Applies to dashboards, history and report scope.')
+        squad_names = [s.name for s in sorted(w.squads.values(), key=lambda s: (s.pathway_order, s.name))]
+        extra_teams = sorted({a.team for a in w.athletes.values() if a.team and a.team not in squad_names})
+        squad_options = [*squad_names, *extra_teams]
+        squads = st.multiselect('Filter squads / teams', squad_options, key='global_squads')
         athletes = st.multiselect('Filter athlete IDs', w.ids(), key='global_athletes')
         categories = st.multiselect('Filter categories', options(w.catalog[row.series].category for row in data), key='global_categories')
         tests = st.multiselect('Filter tests', options(row.test for row in data), key='global_tests')
@@ -129,6 +140,13 @@ def shared_filters(w: Workspace):
             else:
                 st.caption('Choose an end date to apply the date filter.')
         filtered = select(data, athletes=athletes, dates=dates, categories=categories, tests=tests, units=units, catalog=w.catalog)
+        if squads:
+            squad_set = set(squads)
+            allowed_ids = {
+                aid for aid, profile in w.athletes.items()
+                if profile.team in squad_set or (profile.squad_id in w.squads and w.squads[profile.squad_id].name in squad_set)
+            }
+            filtered = [row for row in filtered if row.athlete_id in allowed_ids]
         st.caption(f'{len(filtered):,} of {len(data):,} observations in scope')
     return filtered
 

@@ -1,6 +1,7 @@
 """Performance and team views. Only confirmed, single-definition observations are pooled."""
 from collections import Counter
 from datetime import timedelta
+import html
 from itertools import combinations
 
 import pandas as pd
@@ -8,13 +9,15 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from core.academy import battery_completion_matrix
 from core.catalog import Athlete, comparable
 from core.data import by_athlete, frame, split_series
 from core.statistics import (METHODOLOGY, cohen_dz, common_date_pairs, describe, hedges_gz, iqr_fences,
                              latest_per_athlete, longitudinal, modified_z_score, pearson_r, percentile, reliability,
                              signal_to_noise, smallest_worthwhile_change, spearman_rho, test_retest_reliability,
                              z_score)
-from ui.common import COLORS, bar_figure, chart, hero, label, metrics, pretty, records, series_selection, table, trend
+from core.workload import compute_workload_series, injury_summary, squad_availability_summary
+from ui.common import COLORS, bar_figure, chart, hero, label, metrics, page_link, pretty, records, series_selection, table, trend
 
 
 def _activity(rows, key):
@@ -52,6 +55,70 @@ def _distribution(series, key, mode='Histogram'):
     return latest
 
 
+def _readiness_snapshot(w):
+    if not w.load_entries:
+        return
+    latest_date = max(e.obs_date for e in w.load_entries.values())
+    pool_ids = sorted(set(w.athletes) | {e.athlete_id for e in w.load_entries.values()})
+    global_athletes = set(st.session_state.get('global_athletes', []))
+    global_squads = set(st.session_state.get('global_squads', []))
+    if global_athletes:
+        pool_ids = [aid for aid in pool_ids if aid in global_athletes]
+    if global_squads:
+        pool_ids = [
+            aid for aid in pool_ids
+            if (p := w.athletes.get(aid)) is not None and (
+                p.team in global_squads or (p.squad_id in w.squads and w.squads[p.squad_id].name in global_squads)
+            )
+        ]
+    avail = squad_availability_summary(pool_ids, latest_date, w.availability_entries.values(), w.injury_episodes.values())
+    pool_set = set(pool_ids)
+    scoped_episodes = [ep for ep in w.injury_episodes.values() if ep.athlete_id in pool_set]
+    inj = injury_summary(scoped_episodes, as_of=latest_date)
+    if any(e.srpe_au is not None for e in w.load_entries.values()):
+        metric = 'srpe_au'
+    elif any(e.total_distance_m is not None for e in w.load_entries.values()):
+        metric = 'total_distance_m'
+    else:
+        metric = 'duration_min'
+    cfg = w.preferences.load_thresholds
+    flagged_acwr = 0
+    for aid in pool_ids:
+        open_inj = any(
+            ep.athlete_id == aid and ep.onset_date <= latest_date and (ep.rtp_date is None or ep.rtp_date > latest_date)
+            for ep in w.injury_episodes.values()
+        )
+        wl = compute_workload_series(
+            w.load_entries.values(), aid, metric=metric, as_of=latest_date,
+            thresholds=cfg, open_injury_active=open_inj,
+        )
+        if wl.latest is not None and not wl.latest.warm_up and wl.latest.ewma_acwr is not None:
+            if wl.latest.ewma_acwr > cfg.acwr_high or wl.latest.ewma_acwr < cfg.acwr_low:
+                flagged_acwr += 1
+    with st.container(border=True):
+        st.subheader('Physical Readiness & Workload Snapshot', anchor=False)
+        avail_pct = f"{avail['availability_pct']:.0f}%" if avail['availability_pct'] is not None else '—'
+        metrics([
+            ('Squad Availability', avail_pct),
+            ('Flagged ACWR Count', flagged_acwr),
+            ('Active Injury Episodes', inj['open_count']),
+        ])
+        summary_msg = (
+            f"As of {latest_date.isoformat()}: {avail['available']}/{avail['roster']} athletes available "
+            f"({avail['explicit_available']} explicit, {avail['assumed_available']} assumed); "
+            f"{flagged_acwr} athlete(s) outside balanced EWMA ACWR bounds ({cfg.acwr_low:.2f}–{cfg.acwr_high:.2f}); "
+            f"{inj['open_count']} open injury episode(s)."
+        )
+        st.html(
+            '<div class="lab-guidance">'
+            '<div class="lab-guidance-title">Executive Readiness Brief</div>'
+            f'<div>{html.escape(summary_msg)}</div>'
+            '<div class="lab-guidance-caveat">Descriptive monitoring snapshot only — ACWR ratios and availability flags do not predict injury or constitute medical diagnosis.</div>'
+            '</div>'
+        )
+        page_link('workload', label='Open Load & Availability Hub', icon=':material/monitoring:')
+
+
 def overview(w, rows):
     hero('Performance overview', 'COMMAND CENTER', 'Review testing activity, coverage and changes within the current workspace scope.')
     if not rows:
@@ -71,6 +138,7 @@ def overview(w, rows):
     metrics([('Tests in scope', len({row.test for row in rows})), ('Personal bests in scope', len(bests)),
              ('Unconfirmed definitions in scope', sum(not comparable(w.catalog[k], w.confirmed) for k in grouped))])
     st.caption('Sessions are distinct athlete-days. A personal best is the best recorded value within the current filters.')
+    _readiness_snapshot(w)
     if not rows:
         return
     col1, col2 = st.columns((3, 2))
@@ -342,6 +410,21 @@ def team(w, rows):
     metrics([('Roster in scope', len(team_roster)), ('Athletes with data', len({r.athlete_id for r in team_rows})),
              ('Athlete-days', len({(r.date, r.athlete_id) for r in team_rows}))])
     st.caption('Team membership and positions describe the current roster, not historical assignments.')
+    matched_squad = next((s for s in w.squads.values() if s.name == selected_team), None)
+    linked_battery = next((b for b in w.batteries.values() if matched_squad and b.squad_id == matched_squad.squad_id), None)
+    if linked_battery is None and team_roster:
+        roster_sports = {p.sport for p in team_roster.values() if p.sport}
+        linked_battery = next((b for b in w.batteries.values() if not b.squad_id and b.sport in roster_sports), None)
+    if linked_battery is not None and team_roster:
+        mat = battery_completion_matrix(list(team_roster.values()), team_rows, linked_battery)
+        with st.container(border=True):
+            st.subheader(f'Squad Battery Completion · {linked_battery.name}', anchor=False)
+            metrics([
+                ('Battery completion', f"{mat['overall_pct']:.0f}%"),
+                ('Complete athletes', f"{mat['complete_athletes']}/{mat['total_athletes']}"),
+                ('Required tests', len(mat['required_tests'])),
+            ])
+            page_link('academy', label='Open Academy & Maturation Hub', icon=':material/school:')
     if team_rows:
         _activity(team_rows, 'team_activity')
     days = Counter(aid for aid, _ in {(r.athlete_id, r.date) for r in team_rows})

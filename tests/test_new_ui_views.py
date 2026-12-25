@@ -460,3 +460,209 @@ workload_page(w, list(w.rows.values()))
     html_text = ' '.join(el.body for el in at.get('html') if hasattr(el, 'body')).lower()
     assert 'acute workload spike' not in html_text
     assert 'no active acwr or monotony flags' in html_text
+
+
+def test_operations_settings_and_idp_reports_render_on_local_db(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.common import shared_filters
+from ui.operations import athletes_page, testing_page, data_page
+from ui.admin import settings, reports_page
+from ui.analytics import overview, team
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+w = st.session_state['w']
+rows = shared_filters(w)
+overview(w, rows)
+team(w, rows)
+athletes_page(w, rows)
+testing_page(w, rows)
+data_page(w, rows, lambda demo=False: None)
+settings(w)
+reports_page(w, rows)
+"""
+    at = AppTest.from_string(script, default_timeout=20).run()
+    assert not at.exception
+
+    # Sidebar squad filter must exist alongside all original global_* filters
+    multiselect_keys = {ms.key for ms in at.multiselect}
+    assert {
+        'global_athletes',
+        'global_squads',
+        'global_categories',
+        'global_tests',
+        'global_units',
+    }.issubset(multiselect_keys)
+
+    all_text = ' '.join(
+        [str(getattr(el, 'value', '')) for col in (at.markdown, at.caption, at.info, at.warning, at.text, at.subheader, at.header) for el in col]
+        + [str(getattr(el, 'label', '')) for col in (at.button, at.checkbox, at.selectbox, at.radio, at.segmented_control, at.download_button, at.metric) for el in col]
+        + [' '.join(map(str, getattr(el, 'options', ()))) for col in (at.segmented_control, at.radio, at.selectbox) for el in col]
+        + [str(getattr(el, 'body', '')) for el in at.get('html')]
+    ).lower()
+
+    # Check Overview Readiness & Workload Snapshot, SQLite Workspace Manager, Station Batch Entry, IDP, Batch ZIP, FASE Lab
+    metric_labels = {m.label for m in at.metric}
+    assert {'Squad Availability', 'Flagged ACWR Count', 'Active Injury Episodes'}.issubset(metric_labels)
+    assert 'local club workspace' in all_text
+    assert 'station batch entry' in all_text
+    assert '1-page player idp' in all_text
+    assert 'squad batch idp' in all_text
+    assert 'fase lab' in all_text
+
+    # Verify private fields never leak into rendered page text
+    assert 'PRIVATE_DO_NOT_LEAK_NOTE' not in all_text
+    assert 'PRIVATE_OPEN_NOTE' not in all_text
+    assert 'private_do_not_leak_note' not in all_text
+
+    # Exercise 1-Page Player IDP PDF & Squad Batch IDP (.zip) preparation buttons
+    next(b for b in at.button if b.key == 'btn_prep_idp').click().run()
+    assert not at.exception
+    next(b for b in at.button if b.key == 'btn_prep_batch_idp').click().run()
+    assert not at.exception
+    dl_labels = {d.label for d in at.get('download_button')}
+    assert 'Download 1-Page Player IDP PDF' in dl_labels
+    assert 'Download Squad Batch IDP (.zip)' in dl_labels
+    assert 'Download FASE Lab Coach Lab Bridge (.csv)' in dl_labels
+
+
+def test_read_only_real_sample_blocks_write_forms():
+    script = """
+from core.samples import load_real_sample_workspace
+from ui.operations import athletes_page, testing_page, data_page
+from ui.admin import settings
+
+w = load_real_sample_workspace()
+rows = list(w.rows.values())
+athletes_page(w, rows)
+testing_page(w, rows)
+data_page(w, rows, lambda demo=False: None)
+settings(w)
+"""
+    at = AppTest.from_string(script, default_timeout=20).run()
+    assert not at.exception
+    button_labels = {b.label for b in at.button}
+    assert 'Save athlete' not in button_labels
+    assert 'Add observation' not in button_labels
+    assert 'Import valid records' not in button_labels
+    assert 'Save definition' not in button_labels
+    assert 'Save preferences' not in button_labels
+
+
+def test_shared_filters_squads_filters_observations(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+from core.storage import load_workspace
+from ui.common import shared_filters
+from ui.analytics import overview
+
+w = load_workspace(Path(r"{db_file}"))
+rows = shared_filters(w)
+overview(w, rows)
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    assert {m.label: m.value for m in at.metric}['Athletes tested'] == '8'
+    at.multiselect(key='global_squads').select('First Team').run()
+    assert not at.exception
+    assert {m.label: m.value for m in at.metric}['Athletes tested'] == '2'
+
+
+def test_athlete_form_and_settings_persist_to_sqlite(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+
+    # 1. Update athlete maturation fields & squad via athletes_page
+    ath_script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.operations import athletes_page
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+w = st.session_state['w']
+athletes_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(ath_script, default_timeout=15).run()
+    assert not at.exception
+    at.selectbox(key='ath_edit_target').select('U15-03').run()
+    at.text_input(key='a_sit_U15-03').set_value('82.5')
+    at.text_input(key='a_fh_U15-03').set_value('179.0')
+    at.text_input(key='a_mh_U15-03').set_value('165.0')
+    next(b for b in at.button if 'Save athlete' in b.label).click().run()
+    assert not at.exception
+    assert not at.error
+
+    reloaded = load_workspace(Path(db_file))
+    assert reloaded.athletes['U15-03'].sitting_height_cm == 82.5
+    assert reloaded.athletes['U15-03'].father_height_cm == 179.0
+    assert reloaded.athletes['U15-03'].mother_height_cm == 165.0
+    assert reloaded.athletes['U15-03'].team == 'U-15'
+
+    # 2. Update Load/ACWR thresholds & add Squad via settings(w)
+    set_script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.admin import settings
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+settings(st.session_state['w'])
+"""
+    at_set = AppTest.from_string(set_script, default_timeout=15).run()
+    assert not at_set.exception
+    at_set.radio(key='settings_section').set_value('Squads & Pathway').run()
+    at_set.text_input(key='sq_id_new').set_value('u14')
+    at_set.text_input(key='sq_name_new').set_value('U-14')
+    next(b for b in at_set.button if 'Save squad' in b.label).click().run()
+    assert not at_set.exception
+    assert not at_set.error
+
+    at_set.radio(key='settings_section').set_value('Bilateral Pairs & Thresholds').run()
+    next(n for n in at_set.number_input if n.label == 'ACWR high spike bound').set_value(1.60)
+    next(b for b in at_set.button if 'Save load & growth thresholds' in b.label).click().run()
+    assert not at_set.exception
+    assert not at_set.error
+
+    reloaded2 = load_workspace(Path(db_file))
+    assert 'u14' in reloaded2.squads
+    assert reloaded2.squads['u14'].name == 'U-14'
+    assert reloaded2.preferences.load_thresholds.acwr_high == 1.60
+
+
+def test_station_batch_entry_renders_both_workflows(tmp_path):
+    w = _build_populated_academy_workspace(tmp_path)
+    db_file = str(Path(w.db_path).resolve())
+    script = f"""
+from pathlib import Path
+import streamlit as st
+from core.storage import load_workspace
+from ui.operations import testing_page
+
+if 'w' not in st.session_state:
+    st.session_state['w'] = load_workspace(Path(r"{db_file}"))
+w = st.session_state['w']
+testing_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    at.segmented_control(key='testing_action').set_value('Station Batch Entry').run()
+    assert not at.exception
+    assert any('All entries in this session follow the documented protocol' in c.label for c in at.checkbox)
+    assert any(b.key == 'btn_save_batch_phys' for b in at.button)
+
+    at.radio(key='batch_station_mode').set_value('Daily Load / Wellness Quick Entry (Squad × Date)').run()
+    assert not at.exception
+    assert any(b.key == 'btn_save_batch_wl' for b in at.button)
+
+
+
