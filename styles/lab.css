@@ -22,10 +22,46 @@
 [data-testid="stSidebarNavLink"][href$="/testing"] { --nav-icon: url('/app/static/clipboard-list.svg'); }
 [data-testid="stSidebarNavLink"][href$="/analytics"] { --nav-icon: url('/app/static/chart-no-axes-combined.svg'); }
 [data-testid="stSidebarNavLink"][href$="/team-monitoring"] { --nav-icon: url('/app/static/network.svg'); }
+[data-testid="stSidebarNavLink"][href$="/workload"] { --nav-icon: url('/app/static/chart-no-axes-combined.svg'); }
+[data-testid="stSidebarNavLink"][href$="/academy"] { --nav-icon: url('/app/static/clipboard-list.svg'); }
 [data-testid="stSidebarNavLink"][href$="/reports"] { --nav-icon: url('/app/static/files.svg'); }
 [data-testid="stSidebarNavLink"][href$="/data-management"] { --nav-icon: url('/app/static/database.svg'); }
 [data-testid="stSidebarNavLink"][href$="/settings"] { --nav-icon: url('/app/static/settings.svg'); }
 [data-testid="stSidebarNavLink"][href$="/about"] { --nav-icon: url('/app/static/info.svg'); }
+.lab-guidance {
+  border-radius: .65rem;
+  border: 1px solid rgba(57, 127, 242, .24);
+  border-left: 4px solid #397ff2;
+  background: rgba(57, 127, 242, .08);
+  padding: .85rem 1.05rem;
+  margin: .35rem 0 .85rem;
+  line-height: 1.5;
+  font-size: .92rem;
+}
+.lab-guidance--warn { border-color: rgba(219, 139, 39, .30); border-left-color: #db8b27; background: rgba(219, 139, 39, .09); }
+.lab-guidance--alert { border-color: rgba(216, 74, 109, .30); border-left-color: #d84a6d; background: rgba(216, 74, 109, .09); }
+.lab-guidance--ok { border-color: rgba(11, 156, 122, .28); border-left-color: #0b9c7a; background: rgba(11, 156, 122, .08); }
+.lab-guidance-title { font-weight: 700; font-size: .94rem; margin-bottom: .25rem; }
+.lab-guidance-caveat { font-size: .80rem; opacity: .78; margin-top: .35rem; }
+.lab-tier-banner {
+  display: inline-flex; align-items: center; gap: .5rem;
+  border-radius: 999px; padding: .34rem .85rem; margin: .15rem 0 .65rem;
+  font-size: .82rem; font-weight: 660;
+  border: 1px solid rgba(11, 156, 122, .32); background: rgba(11, 156, 122, .10);
+}
+.lab-tier-banner--elite {
+  border-color: rgba(57, 127, 242, .32); background: rgba(57, 127, 242, .10);
+}
+.lab-badges { display: flex; flex-wrap: wrap; gap: .4rem; margin: .25rem 0 .7rem; }
+.lab-badge {
+  display: inline-block; padding: .16rem .56rem; border-radius: 999px;
+  font-size: .75rem; font-weight: 620; border: 1px solid rgba(117, 134, 166, .35);
+  background: rgba(117, 134, 166, .12);
+}
+.lab-badge--ok { border-color: rgba(11, 156, 122, .40); background: rgba(11, 156, 122, .14); }
+.lab-badge--warn { border-color: rgba(219, 139, 39, .45); background: rgba(219, 139, 39, .15); }
+.lab-badge--alert { border-color: rgba(216, 74, 109, .45); background: rgba(216, 74, 109, .16); }
+.lab-badge--low { border-color: rgba(21, 162, 182, .42); background: rgba(21, 162, 182, .14); }
 [data-testid="stAppDeployButton"] { display: none; }
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] { padding: 3.1rem .85rem 1rem; }

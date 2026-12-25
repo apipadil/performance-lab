@@ -8,6 +8,7 @@ import streamlit as st
 
 from core.catalog import comparable
 from core.data import Workspace, frame, select, split_series
+from core.storage import save_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 COLORS = ['#397ff2', '#0b9c7a', '#db8b27', '#9764dd', '#d84a6d', '#15a2b6', '#7586a6']
@@ -130,6 +131,12 @@ def shared_filters(w: Workspace):
         filtered = select(data, athletes=athletes, dates=dates, categories=categories, tests=tests, units=units, catalog=w.catalog)
         st.caption(f'{len(filtered):,} of {len(data):,} observations in scope')
     return filtered
+
+
+def persist_if_local(w: Workspace) -> None:
+    """Persist workspace changes to SQLite only when operating in local_db mode with a file path."""
+    if w.mode == 'local_db' and w.db_path:
+        save_workspace(w)
 
 
 def issue_table(result):
