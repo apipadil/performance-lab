@@ -22,6 +22,14 @@ BORG_RPE_SCALE: tuple[tuple[str, str, str, str], ...] = (
     ('17–18', '8–9', 'Very Hard', 'Near-maximal effort; hard to sustain for long'),
     ('19–20', '10', 'Maximal', 'All-out sprint or exhaustion; cannot continue'),
 )
+UNIVERSAL_CORE_TESTS: tuple[tuple[str, str], ...] = (
+    ('10 m Sprint', 's'),
+    ('20 m Sprint', 's'),
+    ('Countermovement Jump', 'cm'),
+    ('T-test', 's'),
+    ('Sit and Reach', 'cm'),
+    ('Yo-Yo Intermittent Recovery Test', 'm'),
+)
 ID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,47}', re.ASCII)
 
 

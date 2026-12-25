@@ -8,10 +8,11 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from core.catalog import Athlete, ID_PATTERN, SESSION_TYPES, safe_label
+from core.catalog import Athlete, ID_PATTERN, SESSION_TYPES, UNIVERSAL_CORE_TESTS, safe_label
 from core.data import (
     FIELDS,
     LoadEntry,
+    Result,
     WellnessEntry,
     Workspace,
     csv_bytes,
@@ -27,7 +28,7 @@ from core.data import (
     workspace_from_json,
     workspace_to_json,
 )
-from core.samples import load_real_sample_workspace
+from core.samples import load_real_sample_workspace, load_universal_starter_workspace
 from core.storage import PRESETS, create_local_workspace, delete_workspace, list_workspaces, load_workspace
 from ui.common import athlete_name, hero, is_read_only, issue_table, label, page_link, persist_if_local, pretty, records, table
 
@@ -353,8 +354,24 @@ def athletes_page(w: Workspace, rows):
                     st.rerun()
 
 
+def _catalog_options(w: Workspace, simple_only: bool, include_key: tuple[str, str] | None = None) -> list[tuple[str, str]]:
+    if simple_only:
+        core_set = set(UNIVERSAL_CORE_TESTS) | {r.series for r in w.rows.values()}
+        if include_key is not None:
+            core_set.add(include_key)
+        filtered = [k for k in w.catalog if k in core_set]
+        if filtered:
+            return sorted(filtered, key=lambda k: (k not in UNIVERSAL_CORE_TESTS, k[1] != w.preferences.default_unit, k))
+    return sorted(w.catalog, key=lambda k: (k not in UNIVERSAL_CORE_TESTS, k[1] != w.preferences.default_unit, k))
+
+
 def _entry(w, existing):
-    options = sorted(w.catalog, key=lambda k: (k[1] != w.preferences.default_unit, k))
+    simple_only = st.checkbox(
+        'Show simple universal tests only (recommended)',
+        value=True,
+        key=f'entry_simple_{existing.key if existing else "new"}',
+    )
+    options = _catalog_options(w, simple_only, include_key=existing.series if existing else None)
     series = st.selectbox('Entry test and unit', options, format_func=label, index=options.index(existing.series) if existing else 0,
                           key=f'entry_series_{existing.key if existing else "new"}')
     definition = w.catalog[series]
@@ -426,10 +443,11 @@ def _station_batch_entry(w: Workspace) -> None:
         return
 
     if mode.startswith('Physical Testing'):
+        simple_batch = st.checkbox('Show simple universal tests only (recommended)', value=True, key='batch_simple_only')
         c1, c2 = st.columns([1, 2])
         batch_date = c1.date_input('Testing date', value=date.today(), min_value=date(1900, 1, 1),
                                    max_value=date(2100, 12, 31), format='YYYY-MM-DD', key='batch_phys_date')
-        options = sorted(w.catalog, key=lambda k: (k[1] != w.preferences.default_unit, k))
+        options = _catalog_options(w, simple_batch)
         batch_series = c2.selectbox('Test and unit', options, format_func=label, key='batch_phys_series')
         definition = w.catalog[batch_series]
         proto_text = definition.protocol.strip()
@@ -638,14 +656,32 @@ def _station_batch_entry(w: Workspace) -> None:
 
 
 def testing_page(w: Workspace, rows):
-    hero('Testing & assessment', 'OPERATIONS', 'Enter individual observations, run squad station grids, or review catalog definitions.')
+    hero('Testing & assessment', 'OPERATIONS', 'Enter individual observations, run squad station grids, or review universal test definitions.')
     with st.container(border=True):
         st.subheader('Test catalog', anchor=False)
-        table(pd.DataFrame([(d.name, d.category, d.unit, d.direction, 'Documented' if d.protocol else 'Not set')
-                            for d in w.catalog.values()], columns=['Test', 'Category', 'Unit', 'Direction', 'Protocol']))
+        show_simple = st.checkbox(
+            'Simple universal tests only (6 core tests + active tests)',
+            value=True,
+            key='testing_catalog_simple',
+        )
+        visible_keys = _catalog_options(w, show_simple)
+        table(pd.DataFrame(
+            [
+                (
+                    w.catalog[k].name,
+                    w.catalog[k].category,
+                    w.catalog[k].unit,
+                    w.catalog[k].direction,
+                    f'{pretty(w.catalog[k].reference, w.preferences.decimals)} {w.catalog[k].unit}' if w.catalog[k].reference is not None else '—',
+                    'Documented' if w.catalog[k].protocol else 'Not set',
+                )
+                for k in visible_keys
+            ],
+            columns=['Test', 'Category', 'Unit', 'Direction', 'Target', 'Protocol'],
+        ))
         page_link('settings', label='Manage test definitions and their comparison status', icon=':material/settings:')
     st.subheader('Observation history')
-    records(rows)
+    records(rows, w=w)
     if is_read_only(w):
         _read_only_notice(w, 'enter, batch-log, or edit results')
         return
@@ -777,14 +813,17 @@ def _workspace_manager(w: Workspace, reset) -> None:
                 st.rerun()
 
         st.markdown('**Quick Sample & Mode Switchers**')
-        s1, s2, s3 = st.columns(3)
-        if s1.button('Real Open-Data Sample (SoccerMon CC BY 4.0)', key='btn_mode_real_sample'):
+        s1, s2, s3, s4 = st.columns(4)
+        if s1.button('Universal Multi-Date Starter', key='btn_mode_universal_demo'):
+            _switch_workspace(load_universal_starter_workspace(), 'Switched to Universal Multi-Date Starter (6 universal tests across 4 weekly dates + sample.csv).')
+            st.rerun()
+        if s2.button('Real Open-Data (SoccerMon)', key='btn_mode_real_sample'):
             _switch_workspace(load_real_sample_workspace(), 'Switched to Real Open-Data Sample (SoccerMon CC BY 4.0).')
             st.rerun()
-        if s2.button('Legacy Fictional Demo (sample.csv)', key='btn_mode_legacy_demo'):
+        if s3.button('Original sample.csv (11 rows)', key='btn_mode_legacy_demo'):
             reset(demo=True)
             st.rerun()
-        if s3.button('Empty In-Memory Workspace', key='btn_mode_empty_mem'):
+        if s4.button('Empty In-Memory Workspace', key='btn_mode_empty_mem'):
             reset(demo=False)
             st.rerun()
 

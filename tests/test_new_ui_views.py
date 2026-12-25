@@ -1040,6 +1040,40 @@ workload_page(w, rows)
     assert sc.loc['Body Fat', 'Status'] == 'On / Above Target'
 
 
+def test_universal_starter_includes_sample_csv_and_simple_catalog_filter():
+    from core.catalog import UNIVERSAL_CORE_TESTS
+    from core.data import validate_csv
+    from core.samples import load_universal_starter_workspace
+
+    w = load_universal_starter_workspace()
+    checked = validate_csv((ROOT / 'sample.csv').read_bytes(), w.catalog)
+    assert not checked.fatal and checked.valid
+    for row in checked.valid:
+        assert row.key in w.rows
+        assert w.rows[row.key].value == row.value
+    assert set(w.confirmed) == set(UNIVERSAL_CORE_TESTS)
+    assert {'u15', 'u17', 'u19', 'first-team'} == set(w.squads)
+
+    script = """
+from core.samples import load_universal_starter_workspace
+from ui.operations import testing_page
+
+w = load_universal_starter_workspace()
+testing_page(w, list(w.rows.values()))
+"""
+    at = AppTest.from_string(script, default_timeout=15).run()
+    assert not at.exception
+    # Default: simple universal catalog shows only the 6 universal tests
+    catalog_df = next(df.value for df in at.dataframe if 'Target' in df.value.columns and 'Protocol' in df.value.columns)
+    assert len(catalog_df) == len(UNIVERSAL_CORE_TESTS)
+    # Unchecking reveals the full test catalog
+    next(c for c in at.checkbox if c.key == 'testing_catalog_simple').uncheck().run()
+    assert not at.exception
+    full_df = next(df.value for df in at.dataframe if 'Target' in df.value.columns and 'Protocol' in df.value.columns)
+    assert len(full_df) > len(UNIVERSAL_CORE_TESTS)
+
+
+
 
 
 

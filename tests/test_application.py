@@ -21,18 +21,20 @@ def _switch_nav_route(at: AppTest, url_path: str) -> AppTest:
     return at.run()
 
 
-def test_default_real_sample_startup_and_routes(monkeypatch, tmp_path):
+def test_default_universal_starter_and_real_sample_switch():
     at = app().run()
     assert not at.exception
     w = at.session_state['workspace']
-    assert w.mode == 'real_sample'
-    assert not w.demo
-    assert w.db_path is None
-    assert len(w.load_entries) > 0
-    assert len(w.wellness_entries) > 0
+    assert w.mode == 'demo' and w.demo and w.db_path is None
+    assert (w.sample_provenance or {}).get('kind') == 'universal_starter_demo'
+    assert len(w.rows) >= 100
+    assert len(w.load_entries) >= 200
+    assert len(w.wellness_entries) >= 200
+    # Contains sample.csv weekly dates verbatim (Nov 6, 13, 20, 27)
+    sprint_dates = sorted({r.date for r in w.rows.values() if r.athlete_id == 'ATH-01' and r.test == '10 m Sprint'})
+    assert len(sprint_dates) == 4
 
-    assert any('PUBLIC OPEN DATASET' in c.value and 'SOCCERMON CC BY 4.0' in c.value for c in at.sidebar.caption)
-    assert any('SoccerMon' in m.value and 'CC BY 4.0' in m.value for m in at.info)
+    assert any('UNIVERSAL MULTI-DATE DEMO' in c.value for c in at.sidebar.caption)
 
     expected_routes = {
         '',
@@ -61,10 +63,18 @@ def test_default_real_sample_startup_and_routes(monkeypatch, tmp_path):
     _switch_nav_route(at, 'academy')
     assert any('Academy, maturation & pathway' in t.value for t in at.title)
 
-    # Fallback to fictional demo when bundled real sample JSON is absent
-    monkeypatch.setattr(app_module, 'WORKSPACE_PATH', tmp_path / 'missing_sample.json')
-    fallback = create_default_workspace()
-    assert fallback.demo and fallback.mode == 'demo' and fallback.rows
+    # 1-click sidebar switch to Public Open Dataset (SoccerMon CC BY 4.0)
+    next(b for b in at.sidebar.button if b.key == 'sb_sw_real').click().run()
+    assert not at.exception
+    w_real = at.session_state['workspace']
+    assert w_real.mode == 'real_sample' and not w_real.demo
+    assert any('PUBLIC OPEN DATASET' in c.value and 'SOCCERMON CC BY 4.0' in c.value for c in at.sidebar.caption)
+    assert any('SoccerMon' in m.value and 'CC BY 4.0' in m.value for m in at.info)
+
+    # 1-click sidebar switch back to Universal Multi-Date Demo
+    next(b for b in at.sidebar.button if b.key == 'sb_sw_universal').click().run()
+    assert not at.exception
+    assert (at.session_state['workspace'].sample_provenance or {}).get('kind') == 'universal_starter_demo'
 
 
 def test_local_db_mode_badge_and_banner(tmp_path):

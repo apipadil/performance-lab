@@ -9,7 +9,7 @@
 ## Why Clubs & Sports Scientists Use Performance Lab
 
 - **Local-First Club Persistence (`sqlite3`):** Create and switch between isolated club SQLite databases (`data/workspaces/*.db`, gitignored) with four starter presets (**Football Academy & Elite**, **Basketball & General Athlete TPU**, **Personal Training & General Fitness**, and **Multi-Sport Blank**), plus portable JSON v1/v2 snapshots.
-- **Immediate Open-Data Exploration:** Cold-starts in read-only **Public Open Dataset** mode powered by real **SoccerMon (CC BY 4.0)** longitudinal load, wellness, and complaint logs alongside **SkillCorner Open Data** A-League Men physical tracking aggregates — zero fabricated numbers.
+- **Immediate Multi-Date Universal & Open-Data Exploration:** Cold-starts in **Universal Multi-Date Starter** mode combining the repo's `sample.csv` weekly observations with 6 simple universal tests (`10 m Sprint`, `20 m Sprint`, `Countermovement Jump`, `T-test`, `Sit and Reach`, `Yo-Yo IR1`) across 4 weekly dates (`Nov 6, 13, 20, 27`), 4 pathway tiers (`U-15`–`First Team`), Target Scorecards, and 35 days of daily load/wellness — with 1-click sidebar switching to the genuine **Public Open Dataset** (**SoccerMon CC BY 4.0** + **SkillCorner Open Data**, zero fabricated numbers).
 - **Academy-to-Elite Pathway Intelligence:** Adaptive **Academy** vs **Elite** tier framing with Mirwald PHV Maturity Offset, Khamis–Roche `%PAH`, Relative Age Effect (`Q1–Q4`) bio-banding, testing battery compliance matrices, and cross-squad pathway ladders.
 - **Cohesive Readiness & Load Hub:** Rolling and EWMA ACWR, training monotony & strain, rolling-baseline wellness z-scores, built-in **Borg 6–20 ↔ CR-10 RPE Quick Guide**, bilateral Limb Symmetry Index (`LSI`), visual **Target Scorecards (`% of Target`)** on athlete profiles, and explicit squad availability/injury episode tracking.
 - **Coach-Ready Deliverables:** 1-Page Player IDP PDFs, Squad Batch IDP `.zip` archives (individual PDFs + `squad_summary.xlsx`), FASE Lab Coach Lab CSV exports, multi-format reports (PDF, DOCX, PPTX, XLSX), broadcast MP4 motion graphics, and Canva/Blender/DaVinci Design Kits.
@@ -130,6 +130,6 @@ python -m pip check
 python -m pytest -q
 ```
 
-- Verified locally on Windows (Python 3.14.10) with **160 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
+- Verified locally on Windows (Python 3.14.10) with **161 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
 - Optional Chromium end-to-end check against a running loopback server: `python tests/browser_qa.py`.
 - The bundled `sample.csv` and prototype files in `demo_exports/` are preserved untouched.

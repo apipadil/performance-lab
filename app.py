@@ -6,7 +6,7 @@ import streamlit as st
 
 from core.catalog import Athlete
 from core.data import Workspace, validate_csv
-from core.samples import PROVENANCE_PATH, WORKSPACE_PATH, load_real_sample_workspace
+from core.samples import PROVENANCE_PATH, WORKSPACE_PATH, load_real_sample_workspace, load_universal_starter_workspace
 from ui.academy import academy_page
 from ui.admin import about, reports_page, settings
 from ui.analytics import analytics, overview, team
@@ -31,30 +31,48 @@ def create_workspace(demo: bool) -> Workspace:
 
 
 def create_default_workspace() -> Workspace:
-    """Load the bundled real open-data sample workspace, falling back to the fictional demo."""
-    if WORKSPACE_PATH.exists() and PROVENANCE_PATH.exists():
-        return load_real_sample_workspace()
-    return create_workspace(demo=True)
+    """Load the universal multi-date starter workspace (includes sample.csv + 4-tier pathway)."""
+    return load_universal_starter_workspace()
 
 
-def reset(demo: bool) -> None:
-    """Reset session state to either the fictional demo or an empty in-memory workspace."""
+def _activate_workspace(target: Workspace) -> None:
+    """Replace active session workspace and clear stale per-dataset filter state."""
     epoch = st.session_state.get('upload_epoch', 0) + 1
     for key in list(st.session_state.keys()):
         if key != '_navigation':
             del st.session_state[key]
-    st.session_state['workspace'] = create_workspace(demo)
+    st.session_state['workspace'] = target
     st.session_state['upload_epoch'] = epoch
 
 
+def reset(demo: bool) -> None:
+    """Reset session state to either the fictional demo or an empty in-memory workspace."""
+    _activate_workspace(create_workspace(demo))
+
+
 def _render_workspace_mode_chrome(w: Workspace, data_page_obj) -> None:
-    """Render concise sidebar mode badge, quick switcher link, and compact top banner."""
+    """Render concise sidebar mode badge, 1-click dataset switcher, and compact top banner."""
     if w.mode == 'real_sample':
         st.sidebar.caption('PUBLIC OPEN DATASET · SOCCERMON CC BY 4.0')
+        if st.sidebar.button('Switch to Universal Multi-Date Demo', key='sb_sw_universal', width='stretch'):
+            _activate_workspace(load_universal_starter_workspace())
+            st.rerun()
         st.sidebar.page_link(data_page_obj, label='Create / Switch Club DB', icon=':material/database:')
         st.info(
             'Sample data aktif: **SoccerMon (CC BY 4.0)** & **SkillCorner A-League Men** (read-only). '
             'Buka **Data & Workspaces** di sidebar untuk membuat database klub lokal kamu sendiri.',
+            icon=':material/science:',
+        )
+    elif w.demo and (w.sample_provenance or {}).get('kind') == 'universal_starter_demo':
+        st.sidebar.caption('UNIVERSAL MULTI-DATE DEMO · SAMPLE.CSV')
+        if WORKSPACE_PATH.exists() and PROVENANCE_PATH.exists():
+            if st.sidebar.button('Switch to Real Open Data (SoccerMon)', key='sb_sw_real', width='stretch'):
+                _activate_workspace(load_real_sample_workspace())
+                st.rerun()
+        st.sidebar.page_link(data_page_obj, label='Create / Switch Club DB', icon=':material/database:')
+        st.info(
+            'Starter aktif: **Universal Multi-Date Testing** (6 tes universal di 4 tanggal mingguan + data `sample.csv`, jenjang U-15 s/d First Team, & Load/ACWR). '
+            'Buka **Data & Workspaces** untuk simpan data klub lokal kamu sendiri.',
             icon=':material/science:',
         )
     elif w.demo:
