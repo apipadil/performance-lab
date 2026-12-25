@@ -619,7 +619,8 @@ def save_workspace(workspace: Workspace, db_path: Path | None = None) -> Path:
             )
             conn.execute('COMMIT')
         except BaseException:
-            conn.execute('ROLLBACK')
+            if conn.in_transaction:
+                conn.execute('ROLLBACK')
             raise
 
     if workspace.db_path is None and workspace.mode == 'local_db':

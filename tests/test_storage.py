@@ -294,3 +294,32 @@ def test_blank_protocol_not_saved_as_confirmed(tmp_path):
     save_workspace(w)
     reloaded = load_workspace(Path(w.db_path))
     assert key not in reloaded.confirmed
+
+
+def test_save_rollback_guard_preserves_original_exception(tmp_path, monkeypatch):
+    import core.storage as storage
+
+    w = create_local_workspace('Rollback Guard Club', preset='multisport_blank', root=tmp_path)
+    real_connect = storage._connect
+
+    class _AutoAbortOnCommit:
+        def __init__(self, conn):
+            self._conn = conn
+
+        @property
+        def in_transaction(self):
+            return self._conn.in_transaction
+
+        def execute(self, sql, *args, **kwargs):
+            if sql == 'COMMIT':
+                self._conn.execute('ROLLBACK')
+                raise sqlite3.OperationalError('simulated auto-abort failure')
+            return self._conn.execute(sql, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    monkeypatch.setattr(storage, '_connect', lambda *a, **kw: _AutoAbortOnCommit(real_connect(*a, **kw)))
+
+    with pytest.raises(sqlite3.OperationalError, match='simulated auto-abort failure'):
+        save_workspace(w)
