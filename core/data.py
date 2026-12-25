@@ -705,6 +705,33 @@ SNAPSHOT_VERSION = 2
 SNAPSHOT_LIMIT = 5_000_000
 
 
+def _parse_req_date(raw: str, label: str) -> date:
+    parsed = _parse_iso_date(raw, label, required=True)
+    if parsed is None:
+        raise ValueError(f'Missing {label}.')
+    return parsed
+
+
+def _json_str(item: Mapping[str, Any], key: str, default: str = '') -> str:
+    val = item.get(key)
+    if val is None:
+        return default
+    if not isinstance(val, str):
+        raise ValueError(f'Invalid {key} in snapshot: expected string or null.')
+    return val.strip()
+
+
+def _json_req_float(raw_dict: Mapping[str, Any], key: str, default: float, *,
+                    min_val: float | None = None, max_val: float | None = None,
+                    strict_gt: float | None = None) -> float:
+    if key not in raw_dict:
+        return default
+    val = _json_opt_float(raw_dict[key], key, min_val=min_val, max_val=max_val, strict_gt=strict_gt)
+    if val is None:
+        raise ValueError(f'Invalid {key} in snapshot: must not be null.')
+    return val
+
+
 def _json_opt_float(val: Any, label: str, *, min_val: float | None = None, max_val: float | None = None,
                     strict_gt: float | None = None) -> float | None:
     if val is None:
@@ -851,7 +878,7 @@ def workspace_from_json(data: bytes) -> Workspace:
     if not isinstance(raw, dict) or raw.get('schema_version') not in (1, 2):
         raise ValueError('Unsupported workspace snapshot schema version (expected 1 or 2).')
 
-    mode = str(raw.get('mode', 'memory')).strip() or 'memory'
+    mode = _json_str(raw, 'mode', 'memory') or 'memory'
     if mode not in _MODES:
         raise ValueError(f'Invalid workspace mode in snapshot: {mode!r}')
     provenance = raw.get('sample_provenance')
@@ -867,18 +894,18 @@ def workspace_from_json(data: bytes) -> Workspace:
         if not isinstance(item, dict):
             raise ValueError('Each catalog entry must be an object.')
         definition = TestDefinition(
-            name=str(item.get('name', '')).strip(),
-            category=str(item.get('category', '')).strip(),
-            unit=str(item.get('unit', '')).strip(),
-            description=str(item.get('description', '')).strip(),
-            protocol=str(item.get('protocol', '')).strip(),
-            direction=str(item.get('direction', 'neutral')).strip(),
+            name=_json_str(item, 'name'),
+            category=_json_str(item, 'category'),
+            unit=_json_str(item, 'unit'),
+            description=_json_str(item, 'description'),
+            protocol=_json_str(item, 'protocol'),
+            direction=_json_str(item, 'direction', 'neutral') or 'neutral',
             review_min=item.get('review_min'),
             review_max=item.get('review_max'),
             reference=item.get('reference'),
-            reference_source=str(item.get('reference_source', '')).strip(),
+            reference_source=_json_str(item, 'reference_source'),
             sem=item.get('sem'),
-            reliability_source=str(item.get('reliability_source', '')).strip(),
+            reliability_source=_json_str(item, 'reliability_source'),
         )
         definition.validate()
         w.catalog[definition.key] = definition
@@ -887,12 +914,18 @@ def workspace_from_json(data: bytes) -> Workspace:
     raw_prefs = raw.get('preferences', {})
     if not isinstance(raw_prefs, dict):
         raise ValueError('Snapshot preferences must be an object.')
-    brand = str(raw_prefs.get('brand', 'Performance Lab')).strip() or 'Performance Lab'
+    brand = _json_str(raw_prefs, 'brand', 'Performance Lab') or 'Performance Lab'
     if not brand.isprintable() or len(brand) > 64:
         raise ValueError('Invalid brand in snapshot preferences.')
-    default_unit = str(raw_prefs.get('default_unit', '')).strip()
-    sports = tuple(sorted({str(s).strip() for s in raw_prefs.get('sports', []) if str(s).strip().isprintable()}))
-    teams = tuple(sorted({str(t).strip() for t in raw_prefs.get('teams', []) if str(t).strip().isprintable()}))
+    default_unit = _json_str(raw_prefs, 'default_unit')
+    raw_sports = raw_prefs.get('sports', [])
+    raw_teams = raw_prefs.get('teams', [])
+    if not isinstance(raw_sports, list) or not isinstance(raw_teams, list):
+        raise ValueError('Snapshot sports and teams must be lists.')
+    if any(not isinstance(s, str) for s in raw_sports) or any(not isinstance(t, str) for t in raw_teams):
+        raise ValueError('Snapshot sports and teams entries must be strings.')
+    sports = tuple(sorted({s.strip() for s in raw_sports if s.strip() and s.strip().isprintable()}))
+    teams = tuple(sorted({t.strip() for t in raw_teams if t.strip() and t.strip().isprintable()}))
     min_cohort = int(raw_prefs.get('minimum_cohort', 4))
     decimals = int(raw_prefs.get('decimals', 2))
     if not 3 <= min_cohort <= 50 or not 0 <= decimals <= 6:
@@ -901,16 +934,13 @@ def workspace_from_json(data: bytes) -> Workspace:
     if raw_lt is None:
         thresholds = LoadThresholds()
     elif isinstance(raw_lt, dict):
-        acwr_high = _json_opt_float(raw_lt.get('acwr_high', 1.50), 'acwr_high', strict_gt=0.0)
-        acwr_elevated = _json_opt_float(raw_lt.get('acwr_elevated', 1.30), 'acwr_elevated', strict_gt=0.0)
-        acwr_low = _json_opt_float(raw_lt.get('acwr_low', 0.80), 'acwr_low', strict_gt=0.0)
-        wow_ramp_pct = _json_opt_float(raw_lt.get('wow_ramp_pct', 20.0), 'wow_ramp_pct', strict_gt=0.0)
-        monotony_high = _json_opt_float(raw_lt.get('monotony_high', 2.0), 'monotony_high', strict_gt=0.0)
-        wellness_z_drop = _json_opt_float(raw_lt.get('wellness_z_drop', -1.5), 'wellness_z_drop', max_val=0.0)
-        growth_spurt = _json_opt_float(raw_lt.get('growth_spurt_cm_yr', 7.5), 'growth_spurt_cm_yr', strict_gt=0.0)
-        assert (acwr_high is not None and acwr_elevated is not None and acwr_low is not None
-                and wow_ramp_pct is not None and monotony_high is not None
-                and wellness_z_drop is not None and growth_spurt is not None)
+        acwr_high = _json_req_float(raw_lt, 'acwr_high', 1.50, strict_gt=0.0)
+        acwr_elevated = _json_req_float(raw_lt, 'acwr_elevated', 1.30, strict_gt=0.0)
+        acwr_low = _json_req_float(raw_lt, 'acwr_low', 0.80, strict_gt=0.0)
+        wow_ramp_pct = _json_req_float(raw_lt, 'wow_ramp_pct', 20.0, strict_gt=0.0)
+        monotony_high = _json_req_float(raw_lt, 'monotony_high', 2.0, strict_gt=0.0)
+        wellness_z_drop = _json_req_float(raw_lt, 'wellness_z_drop', -1.5, max_val=0.0)
+        growth_spurt = _json_req_float(raw_lt, 'growth_spurt_cm_yr', 7.5, strict_gt=0.0)
         if not acwr_low <= acwr_elevated <= acwr_high:
             raise ValueError('Invalid ACWR threshold ordering in snapshot.')
         thresholds = LoadThresholds(acwr_high, acwr_elevated, acwr_low, wow_ramp_pct,
@@ -926,19 +956,19 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_squads:
         if not isinstance(item, dict):
             raise ValueError('Each squad entry must be an object.')
-        sid = str(item.get('squad_id', '')).strip()
+        sid = _json_str(item, 'squad_id')
         if not ID_PATTERN.fullmatch(sid):
             raise ValueError(f'Invalid squad_id in snapshot: {sid!r}')
-        name = _opt_safe_label(str(item.get('name', '')), 'squad name', 64)
+        name = _opt_safe_label(_json_str(item, 'name'), 'squad name', 64)
         if not name:
             raise ValueError('Squad name is required.')
-        tier = str(item.get('tier', '')).strip()
+        tier = _json_str(item, 'tier')
         if tier not in SQUAD_TIERS:
             raise ValueError(f'Invalid squad tier in snapshot: {tier!r}')
         order = item.get('pathway_order', 0)
         if isinstance(order, bool) or not isinstance(order, int):
             raise ValueError('Squad pathway_order must be an integer.')
-        w.squads[sid] = Squad(sid, name, tier, _opt_safe_label(str(item.get('sport', '')), 'sport', 64), order)
+        w.squads[sid] = Squad(sid, name, tier, _opt_safe_label(_json_str(item, 'sport'), 'sport', 64), order)
 
     # Restore testing windows
     raw_windows = raw.get('windows', [])
@@ -947,16 +977,15 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_windows:
         if not isinstance(item, dict):
             raise ValueError('Each testing window must be an object.')
-        wid = str(item.get('window_id', '')).strip()
+        wid = _json_str(item, 'window_id')
         if not ID_PATTERN.fullmatch(wid):
             raise ValueError(f'Invalid window_id in snapshot: {wid!r}')
-        name = _opt_safe_label(str(item.get('name', '')), 'window name', 64)
-        start = _parse_iso_date(str(item.get('start_date', '')), 'start_date', required=True)
-        end = _parse_iso_date(str(item.get('end_date', '')), 'end_date', required=True)
-        assert start is not None and end is not None
+        name = _opt_safe_label(_json_str(item, 'name'), 'window name', 64)
+        start = _parse_req_date(_json_str(item, 'start_date'), 'start_date')
+        end = _parse_req_date(_json_str(item, 'end_date'), 'end_date')
         if not name or end < start:
             raise ValueError('Invalid testing window name or date range.')
-        w.windows[wid] = TestingWindow(wid, name, start, end, _safe_notes(str(item.get('notes', ''))))
+        w.windows[wid] = TestingWindow(wid, name, start, end, _safe_notes(_json_str(item, 'notes')))
 
     # Restore test batteries
     raw_batteries = raw.get('batteries', [])
@@ -965,10 +994,10 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_batteries:
         if not isinstance(item, dict):
             raise ValueError('Each test battery must be an object.')
-        bid = str(item.get('battery_id', '')).strip()
+        bid = _json_str(item, 'battery_id')
         if not ID_PATTERN.fullmatch(bid):
             raise ValueError(f'Invalid battery_id in snapshot: {bid!r}')
-        name = _opt_safe_label(str(item.get('name', '')), 'battery name', 64)
+        name = _opt_safe_label(_json_str(item, 'name'), 'battery name', 64)
         if not name:
             raise ValueError('Battery name is required.')
         raw_tests = item.get('tests', [])
@@ -976,17 +1005,17 @@ def workspace_from_json(data: bytes) -> Workspace:
             raise ValueError('Battery tests must be a list.')
         tests = []
         for pair in raw_tests:
-            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-                raise ValueError('Each battery test must be a [name, unit] pair.')
-            t_name = _opt_safe_label(str(pair[0]), 'test name', 64)
-            t_unit = _opt_safe_label(str(pair[1]), 'unit', 16)
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not isinstance(pair[0], str) or not isinstance(pair[1], str):
+                raise ValueError('Each battery test must be a [name, unit] string pair.')
+            t_name = _opt_safe_label(pair[0], 'test name', 64)
+            t_unit = _opt_safe_label(pair[1], 'unit', 16)
             if not t_name or not t_unit:
                 raise ValueError('Battery test name and unit are required.')
             tests.append((t_name, t_unit))
-        squad_id = str(item.get('squad_id', '')).strip()
+        squad_id = _json_str(item, 'squad_id')
         if squad_id and not ID_PATTERN.fullmatch(squad_id):
             raise ValueError(f'Invalid battery squad_id: {squad_id!r}')
-        w.batteries[bid] = TestBattery(bid, name, squad_id, _opt_safe_label(str(item.get('sport', '')), 'sport', 64), tuple(tests))
+        w.batteries[bid] = TestBattery(bid, name, squad_id, _opt_safe_label(_json_str(item, 'sport'), 'sport', 64), tuple(tests))
 
     # Restore bilateral pairs
     raw_pairs = raw.get('bilateral_pairs', [])
@@ -995,15 +1024,14 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_pairs:
         if not isinstance(item, dict):
             raise ValueError('Each bilateral pair must be an object.')
-        pid = str(item.get('pair_id', '')).strip()
+        pid = _json_str(item, 'pair_id')
         if not ID_PATTERN.fullmatch(pid):
             raise ValueError(f'Invalid pair_id in snapshot: {pid!r}')
-        label = _opt_safe_label(str(item.get('label', '')), 'label', 64)
-        left_test = _opt_safe_label(str(item.get('left_test', '')), 'left_test', 64)
-        right_test = _opt_safe_label(str(item.get('right_test', '')), 'right_test', 64)
-        unit = _opt_safe_label(str(item.get('unit', '')), 'unit', 16)
-        threshold = _json_opt_float(item.get('review_threshold_pct', 15.0), 'review_threshold_pct', strict_gt=0.0, max_val=100.0)
-        assert threshold is not None
+        label = _opt_safe_label(_json_str(item, 'label'), 'label', 64)
+        left_test = _opt_safe_label(_json_str(item, 'left_test'), 'left_test', 64)
+        right_test = _opt_safe_label(_json_str(item, 'right_test'), 'right_test', 64)
+        unit = _opt_safe_label(_json_str(item, 'unit'), 'unit', 16)
+        threshold = _json_req_float(item, 'review_threshold_pct', 15.0, strict_gt=0.0, max_val=100.0)
         if not (label and left_test and right_test and unit):
             raise ValueError('Bilateral pair requires label, left_test, right_test, and unit.')
         w.bilateral_pairs[pid] = BilateralPair(pid, label, left_test, right_test, unit, threshold)
@@ -1015,30 +1043,28 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_athletes:
         if not isinstance(item, dict):
             raise ValueError('Each athlete entry must be an object.')
-        aid = str(item.get('athlete_id', '')).strip()
+        aid = _json_str(item, 'athlete_id')
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete ID in snapshot: {aid!r}')
-        squad_id = str(item.get('squad_id', '')).strip()
+        squad_id = _json_str(item, 'squad_id')
         if squad_id and not ID_PATTERN.fullmatch(squad_id):
             raise ValueError(f'Invalid athlete squad_id in snapshot: {squad_id!r}')
-        team = str(item.get('team', '')).strip()
+        team = _json_str(item, 'team')
         if squad_id and squad_id in w.squads:
             team = w.squads[squad_id].name
-        dob_raw = item.get('dob')
-        dob = _parse_iso_date(str(dob_raw), 'dob') if dob_raw else None
-        anthro_raw = item.get('anthro_measured_date')
-        anthro_date = _parse_iso_date(str(anthro_raw), 'anthro_measured_date') if anthro_raw else None
+        dob = _parse_iso_date(_json_str(item, 'dob'), 'dob')
+        anthro_date = _parse_iso_date(_json_str(item, 'anthro_measured_date'), 'anthro_measured_date')
         w.athletes[aid] = Athlete(
             athlete_id=aid,
-            name=str(item.get('name', '')).strip(),
-            sport=str(item.get('sport', '')).strip(),
+            name=_json_str(item, 'name'),
+            sport=_json_str(item, 'sport'),
             team=team,
-            position=str(item.get('position', '')).strip(),
+            position=_json_str(item, 'position'),
             dob=dob,
-            sex=str(item.get('sex', '')).strip(),
+            sex=_json_str(item, 'sex'),
             height_cm=_json_opt_float(item.get('height_cm'), f'height_cm for {aid}', strict_gt=0.0),
             body_mass_kg=_json_opt_float(item.get('body_mass_kg'), f'body_mass_kg for {aid}', strict_gt=0.0),
-            notes=str(item.get('notes', '')).strip(),
+            notes=_json_str(item, 'notes'),
             squad_id=squad_id,
             sitting_height_cm=_json_opt_float(item.get('sitting_height_cm'), f'sitting_height_cm for {aid}', strict_gt=0.0),
             anthro_measured_date=anthro_date,
@@ -1054,12 +1080,15 @@ def workspace_from_json(data: bytes) -> Workspace:
     for idx, item in enumerate(raw_obs, start=1):
         if not isinstance(item, dict):
             raise ValueError(f'Observation #{idx} must be an object.')
+        val = item.get('value')
+        if val is None or isinstance(val, bool):
+            raise ValueError(f'Observation #{idx} has invalid numeric value.')
         row_map = {
-            'date': str(item.get('date', '')),
-            'athlete_id': str(item.get('athlete_id', '')),
-            'test': str(item.get('test', '')),
-            'value': str(item.get('value', '')),
-            'unit': str(item.get('unit', '')),
+            'date': _json_str(item, 'date'),
+            'athlete_id': _json_str(item, 'athlete_id'),
+            'test': _json_str(item, 'test'),
+            'value': str(val),
+            'unit': _json_str(item, 'unit'),
         }
         result, _ = parse_row(row_map, w.catalog)
         parsed_rows.append(result)
@@ -1074,15 +1103,14 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_loads:
         if not isinstance(item, dict):
             raise ValueError('Each load entry must be an object.')
-        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
-        assert obs_date is not None
-        aid = str(item.get('athlete_id', '')).strip()
+        obs_date = _parse_req_date(_json_str(item, 'obs_date'), 'obs_date')
+        aid = _json_str(item, 'athlete_id')
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete_id in load_entries: {aid!r}')
-        session_type = str(item.get('session_type', 'Training')).strip()
+        session_type = _json_str(item, 'session_type', 'Training') or 'Training'
         if session_type not in SESSION_TYPES:
             raise ValueError(f'Invalid session_type in load_entries: {session_type!r}')
-        session_label = str(item.get('session_label', 'Main')).strip() or 'Main'
+        session_label = _json_str(item, 'session_label', 'Main') or 'Main'
         if not safe_label(session_label, 48):
             raise ValueError(f'Invalid session_label in load_entries: {session_label!r}')
         parsed_loads.append(LoadEntry(
@@ -1099,7 +1127,7 @@ def workspace_from_json(data: bytes) -> Workspace:
             accelerations=_json_opt_int(item.get('accelerations'), 'accelerations'),
             decelerations=_json_opt_int(item.get('decelerations'), 'decelerations'),
             max_speed_kmh=_json_opt_float(item.get('max_speed_kmh'), 'max_speed_kmh', min_val=0.0),
-            notes=_safe_notes(str(item.get('notes', ''))),
+            notes=_safe_notes(_json_str(item, 'notes')),
         ))
     if parsed_loads:
         w.add_load_entries(parsed_loads)
@@ -1111,9 +1139,8 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_wellness:
         if not isinstance(item, dict):
             raise ValueError('Each wellness entry must be an object.')
-        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
-        assert obs_date is not None
-        aid = str(item.get('athlete_id', '')).strip()
+        obs_date = _parse_req_date(_json_str(item, 'obs_date'), 'obs_date')
+        aid = _json_str(item, 'athlete_id')
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete_id in wellness_entries: {aid!r}')
         entry = WellnessEntry(
@@ -1126,7 +1153,7 @@ def workspace_from_json(data: bytes) -> Workspace:
             mood=_json_opt_float(item.get('mood'), 'mood', min_val=1.0, max_val=5.0),
             sleep_hours=_json_opt_float(item.get('sleep_hours'), 'sleep_hours', min_val=0.0, max_val=24.0),
             readiness_1_10=_json_opt_float(item.get('readiness_1_10'), 'readiness_1_10', min_val=1.0, max_val=10.0),
-            notes=_safe_notes(str(item.get('notes', ''))),
+            notes=_safe_notes(_json_str(item, 'notes')),
         )
         if entry.key in w.wellness_entries:
             raise ValueError('Duplicate wellness entry in snapshot.')
@@ -1139,15 +1166,14 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_avail:
         if not isinstance(item, dict):
             raise ValueError('Each availability entry must be an object.')
-        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
-        assert obs_date is not None
-        aid = str(item.get('athlete_id', '')).strip()
+        obs_date = _parse_req_date(_json_str(item, 'obs_date'), 'obs_date')
+        aid = _json_str(item, 'athlete_id')
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete_id in availability_entries: {aid!r}')
-        status = str(item.get('status', '')).strip()
+        status = _json_str(item, 'status')
         if status not in AVAILABILITY_STATUSES:
             raise ValueError(f'Invalid availability status in snapshot: {status!r}')
-        entry = AvailabilityEntry(obs_date, aid, status, _safe_notes(str(item.get('notes', ''))))
+        entry = AvailabilityEntry(obs_date, aid, status, _safe_notes(_json_str(item, 'notes')))
         if entry.key in w.availability_entries:
             raise ValueError('Duplicate availability entry in snapshot.')
         w.availability_entries[entry.key] = entry
@@ -1159,16 +1185,15 @@ def workspace_from_json(data: bytes) -> Workspace:
     for item in raw_injuries:
         if not isinstance(item, dict):
             raise ValueError('Each injury episode must be an object.')
-        eid = str(item.get('episode_id', '')).strip()
+        eid = _json_str(item, 'episode_id')
         if not ID_PATTERN.fullmatch(eid):
             raise ValueError(f'Invalid episode_id in snapshot: {eid!r}')
-        aid = str(item.get('athlete_id', '')).strip()
+        aid = _json_str(item, 'athlete_id')
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete_id in injury_episodes: {aid!r}')
-        onset = _parse_iso_date(str(item.get('onset_date', '')), 'onset_date', required=True)
-        rtt = _parse_iso_date(str(item['rtt_date']), 'rtt_date') if item.get('rtt_date') else None
-        rtp = _parse_iso_date(str(item['rtp_date']), 'rtp_date') if item.get('rtp_date') else None
-        assert onset is not None
+        onset = _parse_req_date(_json_str(item, 'onset_date'), 'onset_date')
+        rtt = _parse_iso_date(_json_str(item, 'rtt_date'), 'rtt_date')
+        rtp = _parse_iso_date(_json_str(item, 'rtp_date'), 'rtp_date')
         if (rtt and rtt < onset) or (rtp and rtp < onset) or (rtt and rtp and rtp < rtt):
             raise ValueError(f'Invalid injury episode date order for {eid}.')
         cleared = item.get('clinical_clearance_noted', False)
@@ -1178,12 +1203,12 @@ def workspace_from_json(data: bytes) -> Workspace:
             raise ValueError(f'Duplicate injury episode_id in snapshot: {eid!r}')
         w.injury_episodes[eid] = InjuryEpisode(
             episode_id=eid, athlete_id=aid, onset_date=onset, rtt_date=rtt, rtp_date=rtp,
-            body_region=_opt_safe_label(str(item.get('body_region', 'Other')), 'body_region', 64) or 'Other',
-            side=_opt_safe_label(str(item.get('side', 'Central/NA')), 'side', 32) or 'Central/NA',
-            mechanism=_opt_safe_label(str(item.get('mechanism', 'Unknown')), 'mechanism', 32) or 'Unknown',
-            context=_opt_safe_label(str(item.get('context', 'Training')), 'context', 32) or 'Training',
+            body_region=_opt_safe_label(_json_str(item, 'body_region', 'Other'), 'body_region', 64) or 'Other',
+            side=_opt_safe_label(_json_str(item, 'side', 'Central/NA'), 'side', 32) or 'Central/NA',
+            mechanism=_opt_safe_label(_json_str(item, 'mechanism', 'Unknown'), 'mechanism', 32) or 'Unknown',
+            context=_opt_safe_label(_json_str(item, 'context', 'Training'), 'context', 32) or 'Training',
             clinical_clearance_noted=cleared,
-            notes=_safe_notes(str(item.get('notes', ''))),
+            notes=_safe_notes(_json_str(item, 'notes')),
         )
 
     # Restore confirmed protocols (only when documented)
@@ -1191,8 +1216,8 @@ def workspace_from_json(data: bytes) -> Workspace:
     if not isinstance(raw_confirmed, list):
         raise ValueError('Snapshot confirmed protocols must be a list.')
     for pair in raw_confirmed:
-        if isinstance(pair, (list, tuple)) and len(pair) == 2:
-            key = (str(pair[0]), str(pair[1]))
+        if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[0], str) and isinstance(pair[1], str):
+            key = (pair[0], pair[1])
             if key in w.catalog and w.catalog[key].protocol.strip():
                 w.confirmed.add(key)
 

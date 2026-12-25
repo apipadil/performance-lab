@@ -174,15 +174,64 @@ def test_snapshot_v2_roundtrip_and_v1_backward_compatibility():
     assert 'db_path' not in json.loads(raw)
 
     restored = workspace_from_json(raw)
+    assert restored.db_path is None
     assert restored.squads['u17'].tier == 'Academy'
     assert restored.athletes['A1'].team == 'U-17'
     assert restored.athletes['A1'].father_height_cm == 178.0
     assert restored.windows['pre'].start_date == date(2026, 8, 1)
     assert restored.batteries['bat1'].tests == (('Countermovement Jump', 'cm'),)
+    assert restored.bilateral_pairs['nb'].review_threshold_pct == 15.0
     assert isinstance(restored.preferences.load_thresholds, LoadThresholds)
     assert len(restored.load_entries) == 1 and len(restored.wellness_entries) == 1
+    assert restored.availability_entries[(date(2026, 10, 1), 'A1')].status == 'Available'
     assert restored.injury_episodes['EP1'].rtp_date == date(2026, 9, 28)
 
     v1 = json.dumps({'schema_version': 1, 'catalog': [], 'athletes': [], 'observations': [], 'confirmed': []}).encode()
     w_v1 = workspace_from_json(v1)
     assert isinstance(w_v1, Workspace) and not w_v1.rows
+
+
+def test_snapshot_rejects_null_required_floats_and_does_not_stringify_null():
+    bad_lt = json.dumps({
+        'schema_version': 2, 'catalog': [], 'confirmed': [],
+        'preferences': {'load_thresholds': {'acwr_high': None}},
+    }).encode()
+    with pytest.raises(ValueError, match='acwr_high'):
+        workspace_from_json(bad_lt)
+
+    bad_pair = json.dumps({
+        'schema_version': 2, 'catalog': [], 'confirmed': [],
+        'bilateral_pairs': [{'pair_id': 'nb', 'label': 'NB', 'left_test': 'L', 'right_test': 'R', 'unit': 'N', 'review_threshold_pct': None}],
+    }).encode()
+    with pytest.raises(ValueError, match='review_threshold_pct'):
+        workspace_from_json(bad_pair)
+
+    null_strings = json.dumps({
+        'schema_version': 2, 'mode': None, 'catalog': [], 'confirmed': [],
+        'squads': [{'squad_id': 'u17', 'name': 'U-17', 'tier': 'Academy', 'sport': None, 'pathway_order': 1}],
+        'windows': [{'window_id': 'w1', 'name': 'Pre', 'start_date': '2026-08-01', 'end_date': '2026-08-10', 'notes': None}],
+        'batteries': [{'battery_id': 'b1', 'name': 'Core', 'squad_id': None, 'sport': None, 'tests': []}],
+        'athletes': [{'athlete_id': 'A1', 'name': None, 'sport': None, 'team': None, 'squad_id': None,
+                      'position': None, 'dob': None, 'sex': None, 'anthro_measured_date': None, 'notes': None}],
+        'load_entries': [{'obs_date': '2026-10-01', 'athlete_id': 'A1', 'session_type': None,
+                          'session_label': None, 'duration_min': 60, 'rpe': 5, 'notes': None}],
+        'wellness_entries': [{'obs_date': '2026-10-01', 'athlete_id': 'A1', 'sleep_quality': 4, 'notes': None}],
+        'availability_entries': [{'obs_date': '2026-10-01', 'athlete_id': 'A1', 'status': 'Available', 'notes': None}],
+        'injury_episodes': [{'episode_id': 'E1', 'athlete_id': 'A1', 'onset_date': '2026-09-01',
+                             'rtt_date': None, 'rtp_date': None, 'body_region': None, 'side': None,
+                             'mechanism': None, 'context': None, 'notes': None}],
+    }).encode()
+    restored = workspace_from_json(null_strings)
+    assert restored.mode == 'memory'
+    assert restored.squads['u17'].sport == ''
+    assert restored.windows['w1'].notes == ''
+    assert restored.batteries['b1'].squad_id == '' and restored.batteries['b1'].sport == ''
+    a = restored.athletes['A1']
+    assert a.name == '' and a.sport == '' and a.team == '' and a.squad_id == '' and a.notes == ''
+    le = restored.load_entries[(date(2026, 10, 1), 'A1', 'Training', 'Main')]
+    assert le.session_label == 'Main' and le.notes == ''
+    assert restored.wellness_entries[(date(2026, 10, 1), 'A1')].notes == ''
+    assert restored.availability_entries[(date(2026, 10, 1), 'A1')].notes == ''
+    ep = restored.injury_episodes['E1']
+    assert ep.body_region == 'Other' and ep.side == 'Central/NA' and ep.mechanism == 'Unknown'
+    assert ep.context == 'Training' and ep.notes == ''
