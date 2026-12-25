@@ -4,16 +4,49 @@ import io
 import math
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
 import pandas as pd
 
-from core.catalog import Athlete, ID_PATTERN, Preferences, TestDefinition, safe_label, starter_catalog
+from core.catalog import (
+    AVAILABILITY_STATUSES,
+    ID_PATTERN,
+    SESSION_TYPES,
+    SQUAD_TIERS,
+    Athlete,
+    BilateralPair,
+    LoadThresholds,
+    Preferences,
+    Squad,
+    TestBattery,
+    TestDefinition,
+    TestingWindow,
+    safe_label,
+    starter_catalog,
+)
 
 FIELDS = ('date', 'athlete_id', 'test', 'value', 'unit')
+ROSTER_FIELDS = (
+    'athlete_id', 'name', 'sport', 'team', 'squad_id', 'position', 'dob', 'sex',
+    'height_cm', 'sitting_height_cm', 'anthro_measured_date', 'body_mass_kg',
+    'father_height_cm', 'mother_height_cm', 'notes',
+)
+LOAD_FIELDS = (
+    'date', 'athlete_id', 'session_type', 'session_label', 'duration_min', 'rpe',
+    'srpe_au', 'total_distance_m', 'hsr_distance_m', 'sprint_distance_m',
+    'accelerations', 'decelerations', 'max_speed_kmh', 'notes',
+)
+WELLNESS_FIELDS = (
+    'date', 'athlete_id', 'sleep_quality', 'fatigue', 'soreness', 'stress', 'mood',
+    'sleep_hours', 'readiness_1_10', 'notes',
+)
 LIMIT = 2_000_000
+_DATE_RE = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
+_NUM_RE = re.compile(r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+_INT_RE = re.compile(r'[0-9]+')
+_MODES = ('memory', 'demo', 'real_sample', 'local_db')
 
 
 @dataclass(frozen=True)
@@ -55,6 +88,85 @@ class Validation:
         return sum(issue.severity == 'Review' for issue in self.issues)
 
 
+@dataclass(frozen=True)
+class LoadEntry:
+    obs_date: date
+    athlete_id: str
+    session_type: str = 'Training'
+    session_label: str = 'Main'
+    duration_min: float | None = None
+    rpe: float | None = None
+    srpe_au: float | None = None
+    total_distance_m: float | None = None
+    hsr_distance_m: float | None = None
+    sprint_distance_m: float | None = None
+    accelerations: int | None = None
+    decelerations: int | None = None
+    max_speed_kmh: float | None = None
+    notes: str = ''
+
+    @property
+    def key(self) -> tuple[date, str, str, str]:
+        return self.obs_date, self.athlete_id, self.session_type, self.session_label
+
+
+@dataclass(frozen=True)
+class WellnessEntry:
+    obs_date: date
+    athlete_id: str
+    sleep_quality: float | None = None
+    fatigue: float | None = None
+    soreness: float | None = None
+    stress: float | None = None
+    mood: float | None = None
+    sleep_hours: float | None = None
+    readiness_1_10: float | None = None
+    notes: str = ''
+
+    @property
+    def key(self) -> tuple[date, str]:
+        return self.obs_date, self.athlete_id
+
+
+@dataclass(frozen=True)
+class AvailabilityEntry:
+    obs_date: date
+    athlete_id: str
+    status: str = 'Available'
+    notes: str = ''
+
+    @property
+    def key(self) -> tuple[date, str]:
+        return self.obs_date, self.athlete_id
+
+
+@dataclass(frozen=True)
+class InjuryEpisode:
+    episode_id: str
+    athlete_id: str
+    onset_date: date
+    rtt_date: date | None = None
+    rtp_date: date | None = None
+    body_region: str = 'Other'
+    side: str = 'Central/NA'
+    mechanism: str = 'Unknown'
+    context: str = 'Training'
+    clinical_clearance_noted: bool = False
+    notes: str = ''
+
+
+@dataclass
+class TableValidation:
+    valid: list[Any] = field(default_factory=list)
+    issues: list[Issue] = field(default_factory=list)
+    rejected: int = 0
+    fatal: bool = False
+
+    @property
+    def warnings(self) -> int:
+        return sum(issue.severity == 'Review' for issue in self.issues)
+
+
 @dataclass
 class Workspace:
     rows: dict[tuple[str, str, str, date], Result] = field(default_factory=dict)
@@ -64,11 +176,23 @@ class Workspace:
     preferences: Preferences = field(default_factory=Preferences)
     demo: bool = False
     revision: int = 0
+    squads: dict[str, Squad] = field(default_factory=dict)
+    windows: dict[str, TestingWindow] = field(default_factory=dict)
+    batteries: dict[str, TestBattery] = field(default_factory=dict)
+    bilateral_pairs: dict[str, BilateralPair] = field(default_factory=dict)
+    load_entries: dict[tuple[date, str, str, str], LoadEntry] = field(default_factory=dict)
+    wellness_entries: dict[tuple[date, str], WellnessEntry] = field(default_factory=dict)
+    availability_entries: dict[tuple[date, str], AvailabilityEntry] = field(default_factory=dict)
+    injury_episodes: dict[str, InjuryEpisode] = field(default_factory=dict)
+    mode: str = 'memory'
+    db_path: str | None = None
+    sample_provenance: dict[str, Any] | None = None
 
     def changed(self) -> None:
         self.revision += 1
 
-    def add(self, records: Iterable[Result], replace: tuple[str, str, str, date] | None = None) -> None:
+    def add(self, records: Iterable[Result], replace: tuple[str, str, str, date] | None = None,
+            preserve_confirmed: bool = False) -> None:
         incoming = list(records)
         keys = {row.key for row in incoming}
         existing = self.rows.keys() - {replace}
@@ -78,11 +202,55 @@ class Workspace:
             del self.rows[replace]
         for row in incoming:
             self.rows[row.key] = row
-        # A new or edited observation may come from another procedure. Reconfirm explicitly.
-        affected = {row.series for row in incoming}
-        if replace is not None:
-            affected.add((replace[1], replace[2]))
-        self.confirmed.difference_update(affected)
+        # A new or edited observation may come from another procedure unless explicitly preserved.
+        if not preserve_confirmed:
+            affected = {row.series for row in incoming}
+            if replace is not None:
+                affected.add((replace[1], replace[2]))
+            self.confirmed.difference_update(affected)
+        self.changed()
+
+    def upsert_observations(self, records: Iterable[Result], overwrite: bool = False,
+                            preserve_confirmed: bool = False) -> None:
+        incoming = list(records)
+        keys = {row.key for row in incoming}
+        if len(keys) != len(incoming):
+            raise ValueError('Duplicate observations within batch were not saved.')
+        conflicts = keys & self.rows.keys()
+        if conflicts and not overwrite:
+            raise ValueError(f'Overwrite confirmation required for {len(conflicts)} existing observation(s).')
+        for row in incoming:
+            self.rows[row.key] = row
+        if not preserve_confirmed:
+            self.confirmed.difference_update({row.series for row in incoming})
+        self.changed()
+
+    def add_load_entries(self, entries: Iterable[LoadEntry], merge_gps: bool = False) -> None:
+        incoming = list(entries)
+        keys = {entry.key for entry in incoming}
+        if len(keys) != len(incoming):
+            raise ValueError('Duplicate load entries within batch were not saved.')
+        conflicts = keys & self.load_entries.keys()
+        if conflicts and not merge_gps:
+            raise ValueError(f'Duplicate load entries were not saved ({len(conflicts)} conflict(s)).')
+        for entry in incoming:
+            normalized = entry
+            if normalized.srpe_au is None and normalized.rpe is not None and normalized.duration_min is not None:
+                normalized = replace(normalized, srpe_au=normalized.rpe * normalized.duration_min)
+            existing = self.load_entries.get(normalized.key)
+            if existing is not None and merge_gps:
+                self.load_entries[normalized.key] = replace(
+                    existing,
+                    total_distance_m=normalized.total_distance_m if normalized.total_distance_m is not None else existing.total_distance_m,
+                    hsr_distance_m=normalized.hsr_distance_m if normalized.hsr_distance_m is not None else existing.hsr_distance_m,
+                    sprint_distance_m=normalized.sprint_distance_m if normalized.sprint_distance_m is not None else existing.sprint_distance_m,
+                    accelerations=normalized.accelerations if normalized.accelerations is not None else existing.accelerations,
+                    decelerations=normalized.decelerations if normalized.decelerations is not None else existing.decelerations,
+                    max_speed_kmh=normalized.max_speed_kmh if normalized.max_speed_kmh is not None else existing.max_speed_kmh,
+                    notes=existing.notes or normalized.notes,
+                )
+            else:
+                self.load_entries[normalized.key] = normalized
         self.changed()
 
     def ids(self) -> list[str]:
@@ -210,6 +378,262 @@ def frame(rows: Iterable[Result]) -> pd.DataFrame:
     return pd.DataFrame([row.cells() for row in rows], columns=FIELDS)
 
 
+def _safe_notes(value: str, label: str = 'notes', max_len: int = 500) -> str:
+    text = value.strip()
+    if not text:
+        return ''
+    if (len(text) > max_len or text[0] in '=+-@' or any(ch in text for ch in '<>')
+            or any(not (ch.isprintable() or ch in '\n\r\t') for ch in text)):
+        raise ValueError(f'Invalid {label}: avoid formula prefixes, angle brackets, and control characters.')
+    return text
+
+
+def _opt_safe_label(value: str, label: str, max_len: int = 64) -> str:
+    text = value.strip()
+    if not text:
+        return ''
+    if not safe_label(text, max_len):
+        raise ValueError(f'Invalid {label}: use printable text up to {max_len} characters without formula prefixes.')
+    return text
+
+
+def _parse_iso_date(raw: str, label: str, required: bool = False) -> date | None:
+    text = raw.strip()
+    if not text:
+        if required:
+            raise ValueError(f'Missing {label}.')
+        return None
+    if not _DATE_RE.fullmatch(text):
+        raise ValueError(f'Invalid {label}: expected YYYY-MM-DD.')
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f'Invalid calendar {label}.') from None
+
+
+def _opt_float(raw: str, label: str, *, min_val: float | None = None, max_val: float | None = None,
+               strict_gt: float | None = None) -> float | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if not _NUM_RE.fullmatch(text):
+        raise ValueError(f'Invalid {label}: enter a finite decimal number.')
+    val = float(text)
+    if not math.isfinite(val) or abs(val) > 1e12:
+        raise ValueError(f'{label} must be finite and within ±10¹².')
+    if strict_gt is not None and val <= strict_gt:
+        raise ValueError(f'{label} must be greater than {strict_gt}.')
+    if min_val is not None and val < min_val:
+        raise ValueError(f'{label} must be at least {min_val}.')
+    if max_val is not None and val > max_val:
+        raise ValueError(f'{label} must be at most {max_val}.')
+    return val
+
+
+def _opt_int(raw: str, label: str) -> int | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if not _INT_RE.fullmatch(text):
+        raise ValueError(f'Invalid {label}: enter a non-negative integer.')
+    val = int(text)
+    if val > 1_000_000_000:
+        raise ValueError(f'{label} exceeds the supported range.')
+    return val
+
+
+def _read_tabular_csv(data: bytes, filename: str, allowed_headers: tuple[str, ...],
+                      required_headers: tuple[str, ...]) -> tuple[list[tuple[int, dict[str, str]]] | None, TableValidation]:
+    def fatal(message: str) -> TableValidation:
+        return TableValidation(issues=[Issue(None, 'Error', message)], fatal=True)
+
+    if not filename.lower().endswith('.csv'):
+        return None, fatal('Unsupported file type. Choose a .csv file.')
+    if len(data) > LIMIT:
+        return None, fatal('CSV exceeds the 2 MB limit (2,000,000 bytes).')
+    try:
+        reader = csv.DictReader(io.StringIO(data.decode('utf-8-sig'), newline=''), strict=True)
+        headers = list(reader.fieldnames or ())
+        if not headers or len(headers) != len(set(headers)):
+            return None, fatal('CSV headers are missing or duplicated.')
+        unknown = [h for h in headers if h not in allowed_headers]
+        missing = [h for h in required_headers if h not in headers]
+        if unknown or missing:
+            parts = []
+            if missing:
+                parts.append('missing required: ' + ', '.join(missing))
+            if unknown:
+                parts.append('unexpected: ' + ', '.join(unknown))
+            return None, fatal('Invalid CSV headers (' + '; '.join(parts) + ').')
+        rows: list[tuple[int, dict[str, str]]] = []
+        validation = TableValidation()
+        for row in reader:
+            line = reader.line_num
+            if None in row or any(not isinstance(v, str) for v in row.values()):
+                validation.issues.append(Issue(line, 'Error', 'Malformed row: incorrect number of columns.'))
+                validation.rejected += 1
+                continue
+            rows.append((line, {k: v for k, v in row.items() if k is not None}))
+    except (UnicodeError, csv.Error):
+        return None, fatal('Use a well-formed UTF-8 CSV file. No rows can be imported from this file.')
+    if not rows and not validation.rejected:
+        return None, fatal('The CSV has no data rows.')
+    return rows, validation
+
+
+def validate_roster_csv(data: bytes, filename: str = 'roster.csv') -> TableValidation:
+    rows, validation = _read_tabular_csv(data, filename, ROSTER_FIELDS, ('athlete_id',))
+    if rows is None:
+        return validation
+    parsed: list[tuple[int, Athlete]] = []
+    for line, row in rows:
+        try:
+            aid = row.get('athlete_id', '').strip()
+            if not ID_PATTERN.fullmatch(aid):
+                raise ValueError('Invalid athlete ID: use 1–48 ASCII letters, digits, dots, underscores or hyphens.')
+            squad_id = row.get('squad_id', '').strip()
+            if squad_id and not ID_PATTERN.fullmatch(squad_id):
+                raise ValueError('Invalid squad_id: use 1–48 ASCII letters, digits, dots, underscores or hyphens.')
+            athlete = Athlete(
+                athlete_id=aid,
+                name=_opt_safe_label(row.get('name', ''), 'name', 64),
+                sport=_opt_safe_label(row.get('sport', ''), 'sport', 64),
+                team=_opt_safe_label(row.get('team', ''), 'team', 64),
+                squad_id=squad_id,
+                position=_opt_safe_label(row.get('position', ''), 'position', 64),
+                dob=_parse_iso_date(row.get('dob', ''), 'dob'),
+                sex=_opt_safe_label(row.get('sex', ''), 'sex', 16),
+                height_cm=_opt_float(row.get('height_cm', ''), 'height_cm', strict_gt=0.0),
+                sitting_height_cm=_opt_float(row.get('sitting_height_cm', ''), 'sitting_height_cm', strict_gt=0.0),
+                anthro_measured_date=_parse_iso_date(row.get('anthro_measured_date', ''), 'anthro_measured_date'),
+                body_mass_kg=_opt_float(row.get('body_mass_kg', ''), 'body_mass_kg', strict_gt=0.0),
+                father_height_cm=_opt_float(row.get('father_height_cm', ''), 'father_height_cm', strict_gt=0.0),
+                mother_height_cm=_opt_float(row.get('mother_height_cm', ''), 'mother_height_cm', strict_gt=0.0),
+                notes=_safe_notes(row.get('notes', '')),
+            )
+        except ValueError as error:
+            validation.issues.append(Issue(line, 'Error', str(error)))
+            validation.rejected += 1
+        else:
+            parsed.append((line, athlete))
+    occurrences = Counter(a.athlete_id for _, a in parsed)
+    for line, athlete in parsed:
+        if occurrences[athlete.athlete_id] > 1:
+            validation.rejected += 1
+            validation.issues.append(Issue(line, 'Error', 'Duplicate athlete_id within file; all occurrences rejected.'))
+        else:
+            validation.valid.append(athlete)
+    validation.issues.sort(key=lambda issue: issue.row or 0)
+    return validation
+
+
+def validate_load_csv(data: bytes, existing_keys: Iterable[tuple[date, str, str, str]] = (),
+                      filename: str = 'load.csv', merge_gps: bool = False) -> TableValidation:
+    rows, validation = _read_tabular_csv(data, filename, LOAD_FIELDS, ('date', 'athlete_id', 'session_type'))
+    if rows is None:
+        return validation
+    parsed: list[tuple[int, LoadEntry]] = []
+    for line, row in rows:
+        try:
+            obs_date = _parse_iso_date(row.get('date', ''), 'date', required=True)
+            assert obs_date is not None
+            aid = row.get('athlete_id', '').strip()
+            if not ID_PATTERN.fullmatch(aid):
+                raise ValueError('Invalid athlete ID: use 1–48 ASCII letters, digits, dots, underscores or hyphens.')
+            session_type = row.get('session_type', '').strip()
+            if session_type not in SESSION_TYPES:
+                raise ValueError(f'Invalid session_type: expected one of {", ".join(SESSION_TYPES)}.')
+            session_label = row.get('session_label', '').strip() or 'Main'
+            if not safe_label(session_label, 48):
+                raise ValueError('Invalid session_label.')
+            duration_min = _opt_float(row.get('duration_min', ''), 'duration_min', strict_gt=0.0)
+            rpe = _opt_float(row.get('rpe', ''), 'rpe', min_val=0.0, max_val=10.0)
+            srpe_au = _opt_float(row.get('srpe_au', ''), 'srpe_au', min_val=0.0)
+            if srpe_au is None and rpe is not None and duration_min is not None:
+                srpe_au = rpe * duration_min
+            total_distance_m = _opt_float(row.get('total_distance_m', ''), 'total_distance_m', min_val=0.0)
+            hsr_distance_m = _opt_float(row.get('hsr_distance_m', ''), 'hsr_distance_m', min_val=0.0)
+            sprint_distance_m = _opt_float(row.get('sprint_distance_m', ''), 'sprint_distance_m', min_val=0.0)
+            accelerations = _opt_int(row.get('accelerations', ''), 'accelerations')
+            decelerations = _opt_int(row.get('decelerations', ''), 'decelerations')
+            max_speed_kmh = _opt_float(row.get('max_speed_kmh', ''), 'max_speed_kmh', min_val=0.0)
+            if all(v is None for v in (duration_min, rpe, srpe_au, total_distance_m, hsr_distance_m,
+                                       sprint_distance_m, accelerations, decelerations, max_speed_kmh)):
+                raise ValueError('Row contains no load metrics.')
+            entry = LoadEntry(
+                obs_date=obs_date, athlete_id=aid, session_type=session_type, session_label=session_label,
+                duration_min=duration_min, rpe=rpe, srpe_au=srpe_au, total_distance_m=total_distance_m,
+                hsr_distance_m=hsr_distance_m, sprint_distance_m=sprint_distance_m,
+                accelerations=accelerations, decelerations=decelerations, max_speed_kmh=max_speed_kmh,
+                notes=_safe_notes(row.get('notes', '')),
+            )
+        except ValueError as error:
+            validation.issues.append(Issue(line, 'Error', str(error)))
+            validation.rejected += 1
+        else:
+            parsed.append((line, entry))
+    occurrences = Counter(e.key for _, e in parsed)
+    known = set(existing_keys)
+    for line, entry in parsed:
+        if occurrences[entry.key] > 1:
+            validation.rejected += 1
+            validation.issues.append(Issue(line, 'Error', 'Duplicate session within file; all occurrences rejected.'))
+        elif entry.key in known and not merge_gps:
+            validation.rejected += 1
+            validation.issues.append(Issue(line, 'Error', 'Duplicate session already exists in workspace.'))
+        else:
+            validation.valid.append(entry)
+            if entry.key in known and merge_gps:
+                validation.issues.append(Issue(line, 'Review', 'Matches existing session; external GPS columns will merge without overwriting sRPE.'))
+    validation.issues.sort(key=lambda issue: issue.row or 0)
+    return validation
+
+
+def validate_wellness_csv(data: bytes, existing_keys: Iterable[tuple[date, str]] = (),
+                          filename: str = 'wellness.csv') -> TableValidation:
+    rows, validation = _read_tabular_csv(data, filename, WELLNESS_FIELDS, ('date', 'athlete_id'))
+    if rows is None:
+        return validation
+    parsed: list[tuple[int, WellnessEntry]] = []
+    for line, row in rows:
+        try:
+            obs_date = _parse_iso_date(row.get('date', ''), 'date', required=True)
+            assert obs_date is not None
+            aid = row.get('athlete_id', '').strip()
+            if not ID_PATTERN.fullmatch(aid):
+                raise ValueError('Invalid athlete ID: use 1–48 ASCII letters, digits, dots, underscores or hyphens.')
+            entry = WellnessEntry(
+                obs_date=obs_date,
+                athlete_id=aid,
+                sleep_quality=_opt_float(row.get('sleep_quality', ''), 'sleep_quality', min_val=1.0, max_val=5.0),
+                fatigue=_opt_float(row.get('fatigue', ''), 'fatigue', min_val=1.0, max_val=5.0),
+                soreness=_opt_float(row.get('soreness', ''), 'soreness', min_val=1.0, max_val=5.0),
+                stress=_opt_float(row.get('stress', ''), 'stress', min_val=1.0, max_val=5.0),
+                mood=_opt_float(row.get('mood', ''), 'mood', min_val=1.0, max_val=5.0),
+                sleep_hours=_opt_float(row.get('sleep_hours', ''), 'sleep_hours', min_val=0.0, max_val=24.0),
+                readiness_1_10=_opt_float(row.get('readiness_1_10', ''), 'readiness_1_10', min_val=1.0, max_val=10.0),
+                notes=_safe_notes(row.get('notes', '')),
+            )
+        except ValueError as error:
+            validation.issues.append(Issue(line, 'Error', str(error)))
+            validation.rejected += 1
+        else:
+            parsed.append((line, entry))
+    occurrences = Counter(e.key for _, e in parsed)
+    known = set(existing_keys)
+    for line, entry in parsed:
+        if occurrences[entry.key] > 1:
+            validation.rejected += 1
+            validation.issues.append(Issue(line, 'Error', 'Duplicate wellness entry within file; all occurrences rejected.'))
+        elif entry.key in known:
+            validation.rejected += 1
+            validation.issues.append(Issue(line, 'Error', 'Wellness entry already exists for this athlete and date.'))
+        else:
+            validation.valid.append(entry)
+    validation.issues.sort(key=lambda issue: issue.row or 0)
+    return validation
+
+
 def csv_bytes(rows: Iterable[Result]) -> bytes:
     stream = io.StringIO(newline='')
     writer = csv.writer(stream)
@@ -218,17 +642,103 @@ def csv_bytes(rows: Iterable[Result]) -> bytes:
     return stream.getvalue().encode('utf-8')
 
 
-SNAPSHOT_VERSION = 1
+def roster_csv_bytes(athletes: Iterable[Athlete]) -> bytes:
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream)
+    writer.writerow(ROSTER_FIELDS)
+    for a in athletes:
+        writer.writerow([
+            a.athlete_id, a.name, a.sport, a.team, a.squad_id, a.position,
+            a.dob.isoformat() if a.dob else '', a.sex,
+            '' if a.height_cm is None else a.height_cm,
+            '' if a.sitting_height_cm is None else a.sitting_height_cm,
+            a.anthro_measured_date.isoformat() if a.anthro_measured_date else '',
+            '' if a.body_mass_kg is None else a.body_mass_kg,
+            '' if a.father_height_cm is None else a.father_height_cm,
+            '' if a.mother_height_cm is None else a.mother_height_cm,
+            a.notes,
+        ])
+    return stream.getvalue().encode('utf-8')
+
+
+def load_csv_bytes(entries: Iterable[LoadEntry]) -> bytes:
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream)
+    writer.writerow(LOAD_FIELDS)
+    for e in entries:
+        writer.writerow([
+            e.obs_date.isoformat(), e.athlete_id, e.session_type, e.session_label,
+            '' if e.duration_min is None else e.duration_min,
+            '' if e.rpe is None else e.rpe,
+            '' if e.srpe_au is None else e.srpe_au,
+            '' if e.total_distance_m is None else e.total_distance_m,
+            '' if e.hsr_distance_m is None else e.hsr_distance_m,
+            '' if e.sprint_distance_m is None else e.sprint_distance_m,
+            '' if e.accelerations is None else e.accelerations,
+            '' if e.decelerations is None else e.decelerations,
+            '' if e.max_speed_kmh is None else e.max_speed_kmh,
+            e.notes,
+        ])
+    return stream.getvalue().encode('utf-8')
+
+
+def wellness_csv_bytes(entries: Iterable[WellnessEntry]) -> bytes:
+    stream = io.StringIO(newline='')
+    writer = csv.writer(stream)
+    writer.writerow(WELLNESS_FIELDS)
+    for e in entries:
+        writer.writerow([
+            e.obs_date.isoformat(), e.athlete_id,
+            '' if e.sleep_quality is None else e.sleep_quality,
+            '' if e.fatigue is None else e.fatigue,
+            '' if e.soreness is None else e.soreness,
+            '' if e.stress is None else e.stress,
+            '' if e.mood is None else e.mood,
+            '' if e.sleep_hours is None else e.sleep_hours,
+            '' if e.readiness_1_10 is None else e.readiness_1_10,
+            e.notes,
+        ])
+    return stream.getvalue().encode('utf-8')
+
+
+SNAPSHOT_VERSION = 2
 SNAPSHOT_LIMIT = 5_000_000
 
 
+def _json_opt_float(val: Any, label: str, *, min_val: float | None = None, max_val: float | None = None,
+                    strict_gt: float | None = None) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or abs(val) > 1e12:
+        raise ValueError(f'Invalid {label} in snapshot.')
+    num = float(val)
+    if strict_gt is not None and num <= strict_gt:
+        raise ValueError(f'Invalid {label} in snapshot.')
+    if min_val is not None and num < min_val:
+        raise ValueError(f'Invalid {label} in snapshot.')
+    if max_val is not None and num > max_val:
+        raise ValueError(f'Invalid {label} in snapshot.')
+    return num
+
+
+def _json_opt_int(val: Any, label: str) -> int | None:
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        raise ValueError(f'Invalid {label} in snapshot.')
+    return val
+
+
 def workspace_to_json(workspace: Workspace) -> bytes:
-    """Serialize an entire in-memory workspace to a portable UTF-8 JSON snapshot."""
+    """Serialize an entire workspace to a portable UTF-8 JSON snapshot (v2)."""
     import json
 
+    lt = workspace.preferences.load_thresholds
     payload = {
         'schema_version': SNAPSHOT_VERSION,
         'demo': workspace.demo,
+        'mode': workspace.mode,
+        'sample_provenance': workspace.sample_provenance,
         'preferences': {
             'brand': workspace.preferences.brand,
             'default_unit': workspace.preferences.default_unit,
@@ -236,6 +746,15 @@ def workspace_to_json(workspace: Workspace) -> bytes:
             'teams': list(workspace.preferences.teams),
             'minimum_cohort': workspace.preferences.minimum_cohort,
             'decimals': workspace.preferences.decimals,
+            'load_thresholds': {
+                'acwr_high': lt.acwr_high,
+                'acwr_elevated': lt.acwr_elevated,
+                'acwr_low': lt.acwr_low,
+                'wow_ramp_pct': lt.wow_ramp_pct,
+                'monotony_high': lt.monotony_high,
+                'wellness_z_drop': lt.wellness_z_drop,
+                'growth_spurt_cm_yr': lt.growth_spurt_cm_yr,
+            },
         },
         'catalog': [
             {
@@ -247,11 +766,34 @@ def workspace_to_json(workspace: Workspace) -> bytes:
             for _, d in sorted(workspace.catalog.items())
         ],
         'confirmed': [list(key) for key in sorted(workspace.confirmed)],
+        'squads': [
+            {'squad_id': s.squad_id, 'name': s.name, 'tier': s.tier, 'sport': s.sport, 'pathway_order': s.pathway_order}
+            for _, s in sorted(workspace.squads.items())
+        ],
+        'windows': [
+            {'window_id': win.window_id, 'name': win.name, 'start_date': win.start_date.isoformat(),
+             'end_date': win.end_date.isoformat(), 'notes': win.notes}
+            for _, win in sorted(workspace.windows.items())
+        ],
+        'batteries': [
+            {'battery_id': b.battery_id, 'name': b.name, 'squad_id': b.squad_id, 'sport': b.sport,
+             'tests': [list(pair) for pair in b.tests]}
+            for _, b in sorted(workspace.batteries.items())
+        ],
+        'bilateral_pairs': [
+            {'pair_id': p.pair_id, 'label': p.label, 'left_test': p.left_test, 'right_test': p.right_test,
+             'unit': p.unit, 'review_threshold_pct': p.review_threshold_pct}
+            for _, p in sorted(workspace.bilateral_pairs.items())
+        ],
         'athletes': [
             {
                 'athlete_id': a.athlete_id, 'name': a.name, 'sport': a.sport, 'team': a.team,
-                'position': a.position, 'dob': a.dob.isoformat() if a.dob else None, 'sex': a.sex,
-                'height_cm': a.height_cm, 'body_mass_kg': a.body_mass_kg, 'notes': a.notes,
+                'squad_id': a.squad_id, 'position': a.position,
+                'dob': a.dob.isoformat() if a.dob else None, 'sex': a.sex,
+                'height_cm': a.height_cm, 'sitting_height_cm': a.sitting_height_cm,
+                'anthro_measured_date': a.anthro_measured_date.isoformat() if a.anthro_measured_date else None,
+                'body_mass_kg': a.body_mass_kg, 'father_height_cm': a.father_height_cm,
+                'mother_height_cm': a.mother_height_cm, 'notes': a.notes,
             }
             for _, a in sorted(workspace.athletes.items())
         ],
@@ -259,12 +801,45 @@ def workspace_to_json(workspace: Workspace) -> bytes:
             {'date': r.date.isoformat(), 'athlete_id': r.athlete_id, 'test': r.test, 'value': r.value, 'unit': r.unit}
             for r in sorted(workspace.rows.values(), key=lambda row: (row.date, row.athlete_id, row.test, row.unit))
         ],
+        'load_entries': [
+            {
+                'obs_date': e.obs_date.isoformat(), 'athlete_id': e.athlete_id, 'session_type': e.session_type,
+                'session_label': e.session_label, 'duration_min': e.duration_min, 'rpe': e.rpe, 'srpe_au': e.srpe_au,
+                'total_distance_m': e.total_distance_m, 'hsr_distance_m': e.hsr_distance_m,
+                'sprint_distance_m': e.sprint_distance_m, 'accelerations': e.accelerations,
+                'decelerations': e.decelerations, 'max_speed_kmh': e.max_speed_kmh, 'notes': e.notes,
+            }
+            for e in sorted(workspace.load_entries.values(), key=lambda item: item.key)
+        ],
+        'wellness_entries': [
+            {
+                'obs_date': e.obs_date.isoformat(), 'athlete_id': e.athlete_id, 'sleep_quality': e.sleep_quality,
+                'fatigue': e.fatigue, 'soreness': e.soreness, 'stress': e.stress, 'mood': e.mood,
+                'sleep_hours': e.sleep_hours, 'readiness_1_10': e.readiness_1_10, 'notes': e.notes,
+            }
+            for e in sorted(workspace.wellness_entries.values(), key=lambda item: item.key)
+        ],
+        'availability_entries': [
+            {'obs_date': e.obs_date.isoformat(), 'athlete_id': e.athlete_id, 'status': e.status, 'notes': e.notes}
+            for e in sorted(workspace.availability_entries.values(), key=lambda item: item.key)
+        ],
+        'injury_episodes': [
+            {
+                'episode_id': ep.episode_id, 'athlete_id': ep.athlete_id,
+                'onset_date': ep.onset_date.isoformat(),
+                'rtt_date': ep.rtt_date.isoformat() if ep.rtt_date else None,
+                'rtp_date': ep.rtp_date.isoformat() if ep.rtp_date else None,
+                'body_region': ep.body_region, 'side': ep.side, 'mechanism': ep.mechanism,
+                'context': ep.context, 'clinical_clearance_noted': ep.clinical_clearance_noted, 'notes': ep.notes,
+            }
+            for _, ep in sorted(workspace.injury_episodes.items())
+        ],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False).encode('utf-8')
 
 
 def workspace_from_json(data: bytes) -> Workspace:
-    """Strictly validate and restore a local JSON snapshot into an editable in-memory workspace."""
+    """Strictly validate and restore a local JSON snapshot (v1 or v2) into a workspace."""
     import json
 
     if len(data) > SNAPSHOT_LIMIT:
@@ -273,10 +848,17 @@ def workspace_from_json(data: bytes) -> Workspace:
         raw = json.loads(data.decode('utf-8-sig'))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise ValueError('Snapshot is not valid UTF-8 JSON.') from error
-    if not isinstance(raw, dict) or raw.get('schema_version') != SNAPSHOT_VERSION:
-        raise ValueError(f'Unsupported workspace snapshot schema version (expected {SNAPSHOT_VERSION}).')
+    if not isinstance(raw, dict) or raw.get('schema_version') not in (1, 2):
+        raise ValueError('Unsupported workspace snapshot schema version (expected 1 or 2).')
 
-    w = Workspace(demo=False)
+    mode = str(raw.get('mode', 'memory')).strip() or 'memory'
+    if mode not in _MODES:
+        raise ValueError(f'Invalid workspace mode in snapshot: {mode!r}')
+    provenance = raw.get('sample_provenance')
+    if provenance is not None and not isinstance(provenance, dict):
+        raise ValueError('Snapshot sample_provenance must be an object or null.')
+
+    w = Workspace(demo=False, mode=mode, sample_provenance=provenance)
     # Restore catalog definitions
     raw_catalog = raw.get('catalog')
     if not isinstance(raw_catalog, list):
@@ -315,7 +897,116 @@ def workspace_from_json(data: bytes) -> Workspace:
     decimals = int(raw_prefs.get('decimals', 2))
     if not 3 <= min_cohort <= 50 or not 0 <= decimals <= 6:
         raise ValueError('Invalid cohort minimum or decimal precision in snapshot preferences.')
-    w.preferences = Preferences(brand, default_unit, sports, teams, min_cohort, decimals)
+    raw_lt = raw_prefs.get('load_thresholds')
+    if raw_lt is None:
+        thresholds = LoadThresholds()
+    elif isinstance(raw_lt, dict):
+        acwr_high = _json_opt_float(raw_lt.get('acwr_high', 1.50), 'acwr_high', strict_gt=0.0)
+        acwr_elevated = _json_opt_float(raw_lt.get('acwr_elevated', 1.30), 'acwr_elevated', strict_gt=0.0)
+        acwr_low = _json_opt_float(raw_lt.get('acwr_low', 0.80), 'acwr_low', strict_gt=0.0)
+        wow_ramp_pct = _json_opt_float(raw_lt.get('wow_ramp_pct', 20.0), 'wow_ramp_pct', strict_gt=0.0)
+        monotony_high = _json_opt_float(raw_lt.get('monotony_high', 2.0), 'monotony_high', strict_gt=0.0)
+        wellness_z_drop = _json_opt_float(raw_lt.get('wellness_z_drop', -1.5), 'wellness_z_drop', max_val=0.0)
+        growth_spurt = _json_opt_float(raw_lt.get('growth_spurt_cm_yr', 7.5), 'growth_spurt_cm_yr', strict_gt=0.0)
+        assert (acwr_high is not None and acwr_elevated is not None and acwr_low is not None
+                and wow_ramp_pct is not None and monotony_high is not None
+                and wellness_z_drop is not None and growth_spurt is not None)
+        if not acwr_low <= acwr_elevated <= acwr_high:
+            raise ValueError('Invalid ACWR threshold ordering in snapshot.')
+        thresholds = LoadThresholds(acwr_high, acwr_elevated, acwr_low, wow_ramp_pct,
+                                    monotony_high, wellness_z_drop, growth_spurt)
+    else:
+        raise ValueError('Snapshot load_thresholds must be an object.')
+    w.preferences = Preferences(brand, default_unit, sports, teams, min_cohort, decimals, thresholds)
+
+    # Restore squads before athletes so Athlete.team syncs with Squad.name
+    raw_squads = raw.get('squads', [])
+    if not isinstance(raw_squads, list):
+        raise ValueError('Snapshot squads must be a list.')
+    for item in raw_squads:
+        if not isinstance(item, dict):
+            raise ValueError('Each squad entry must be an object.')
+        sid = str(item.get('squad_id', '')).strip()
+        if not ID_PATTERN.fullmatch(sid):
+            raise ValueError(f'Invalid squad_id in snapshot: {sid!r}')
+        name = _opt_safe_label(str(item.get('name', '')), 'squad name', 64)
+        if not name:
+            raise ValueError('Squad name is required.')
+        tier = str(item.get('tier', '')).strip()
+        if tier not in SQUAD_TIERS:
+            raise ValueError(f'Invalid squad tier in snapshot: {tier!r}')
+        order = item.get('pathway_order', 0)
+        if isinstance(order, bool) or not isinstance(order, int):
+            raise ValueError('Squad pathway_order must be an integer.')
+        w.squads[sid] = Squad(sid, name, tier, _opt_safe_label(str(item.get('sport', '')), 'sport', 64), order)
+
+    # Restore testing windows
+    raw_windows = raw.get('windows', [])
+    if not isinstance(raw_windows, list):
+        raise ValueError('Snapshot windows must be a list.')
+    for item in raw_windows:
+        if not isinstance(item, dict):
+            raise ValueError('Each testing window must be an object.')
+        wid = str(item.get('window_id', '')).strip()
+        if not ID_PATTERN.fullmatch(wid):
+            raise ValueError(f'Invalid window_id in snapshot: {wid!r}')
+        name = _opt_safe_label(str(item.get('name', '')), 'window name', 64)
+        start = _parse_iso_date(str(item.get('start_date', '')), 'start_date', required=True)
+        end = _parse_iso_date(str(item.get('end_date', '')), 'end_date', required=True)
+        assert start is not None and end is not None
+        if not name or end < start:
+            raise ValueError('Invalid testing window name or date range.')
+        w.windows[wid] = TestingWindow(wid, name, start, end, _safe_notes(str(item.get('notes', ''))))
+
+    # Restore test batteries
+    raw_batteries = raw.get('batteries', [])
+    if not isinstance(raw_batteries, list):
+        raise ValueError('Snapshot batteries must be a list.')
+    for item in raw_batteries:
+        if not isinstance(item, dict):
+            raise ValueError('Each test battery must be an object.')
+        bid = str(item.get('battery_id', '')).strip()
+        if not ID_PATTERN.fullmatch(bid):
+            raise ValueError(f'Invalid battery_id in snapshot: {bid!r}')
+        name = _opt_safe_label(str(item.get('name', '')), 'battery name', 64)
+        if not name:
+            raise ValueError('Battery name is required.')
+        raw_tests = item.get('tests', [])
+        if not isinstance(raw_tests, list):
+            raise ValueError('Battery tests must be a list.')
+        tests = []
+        for pair in raw_tests:
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise ValueError('Each battery test must be a [name, unit] pair.')
+            t_name = _opt_safe_label(str(pair[0]), 'test name', 64)
+            t_unit = _opt_safe_label(str(pair[1]), 'unit', 16)
+            if not t_name or not t_unit:
+                raise ValueError('Battery test name and unit are required.')
+            tests.append((t_name, t_unit))
+        squad_id = str(item.get('squad_id', '')).strip()
+        if squad_id and not ID_PATTERN.fullmatch(squad_id):
+            raise ValueError(f'Invalid battery squad_id: {squad_id!r}')
+        w.batteries[bid] = TestBattery(bid, name, squad_id, _opt_safe_label(str(item.get('sport', '')), 'sport', 64), tuple(tests))
+
+    # Restore bilateral pairs
+    raw_pairs = raw.get('bilateral_pairs', [])
+    if not isinstance(raw_pairs, list):
+        raise ValueError('Snapshot bilateral_pairs must be a list.')
+    for item in raw_pairs:
+        if not isinstance(item, dict):
+            raise ValueError('Each bilateral pair must be an object.')
+        pid = str(item.get('pair_id', '')).strip()
+        if not ID_PATTERN.fullmatch(pid):
+            raise ValueError(f'Invalid pair_id in snapshot: {pid!r}')
+        label = _opt_safe_label(str(item.get('label', '')), 'label', 64)
+        left_test = _opt_safe_label(str(item.get('left_test', '')), 'left_test', 64)
+        right_test = _opt_safe_label(str(item.get('right_test', '')), 'right_test', 64)
+        unit = _opt_safe_label(str(item.get('unit', '')), 'unit', 16)
+        threshold = _json_opt_float(item.get('review_threshold_pct', 15.0), 'review_threshold_pct', strict_gt=0.0, max_val=100.0)
+        assert threshold is not None
+        if not (label and left_test and right_test and unit):
+            raise ValueError('Bilateral pair requires label, left_test, right_test, and unit.')
+        w.bilateral_pairs[pid] = BilateralPair(pid, label, left_test, right_test, unit, threshold)
 
     # Restore athletes
     raw_athletes = raw.get('athletes', [])
@@ -327,24 +1018,32 @@ def workspace_from_json(data: bytes) -> Workspace:
         aid = str(item.get('athlete_id', '')).strip()
         if not ID_PATTERN.fullmatch(aid):
             raise ValueError(f'Invalid athlete ID in snapshot: {aid!r}')
+        squad_id = str(item.get('squad_id', '')).strip()
+        if squad_id and not ID_PATTERN.fullmatch(squad_id):
+            raise ValueError(f'Invalid athlete squad_id in snapshot: {squad_id!r}')
+        team = str(item.get('team', '')).strip()
+        if squad_id and squad_id in w.squads:
+            team = w.squads[squad_id].name
         dob_raw = item.get('dob')
-        dob = date.fromisoformat(dob_raw) if dob_raw else None
-        h = item.get('height_cm')
-        m = item.get('body_mass_kg')
-        for val in (h, m):
-            if val is not None and (isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0):
-                raise ValueError(f'Invalid anthropometric value for athlete {aid}.')
+        dob = _parse_iso_date(str(dob_raw), 'dob') if dob_raw else None
+        anthro_raw = item.get('anthro_measured_date')
+        anthro_date = _parse_iso_date(str(anthro_raw), 'anthro_measured_date') if anthro_raw else None
         w.athletes[aid] = Athlete(
             athlete_id=aid,
             name=str(item.get('name', '')).strip(),
             sport=str(item.get('sport', '')).strip(),
-            team=str(item.get('team', '')).strip(),
+            team=team,
             position=str(item.get('position', '')).strip(),
             dob=dob,
             sex=str(item.get('sex', '')).strip(),
-            height_cm=float(h) if h is not None else None,
-            body_mass_kg=float(m) if m is not None else None,
+            height_cm=_json_opt_float(item.get('height_cm'), f'height_cm for {aid}', strict_gt=0.0),
+            body_mass_kg=_json_opt_float(item.get('body_mass_kg'), f'body_mass_kg for {aid}', strict_gt=0.0),
             notes=str(item.get('notes', '')).strip(),
+            squad_id=squad_id,
+            sitting_height_cm=_json_opt_float(item.get('sitting_height_cm'), f'sitting_height_cm for {aid}', strict_gt=0.0),
+            anthro_measured_date=anthro_date,
+            father_height_cm=_json_opt_float(item.get('father_height_cm'), f'father_height_cm for {aid}', strict_gt=0.0),
+            mother_height_cm=_json_opt_float(item.get('mother_height_cm'), f'mother_height_cm for {aid}', strict_gt=0.0),
         )
 
     # Restore observations via parse_row for identical strict validation
@@ -366,6 +1065,126 @@ def workspace_from_json(data: bytes) -> Workspace:
         parsed_rows.append(result)
     if parsed_rows:
         w.add(parsed_rows)
+
+    # Restore load entries
+    raw_loads = raw.get('load_entries', [])
+    if not isinstance(raw_loads, list):
+        raise ValueError('Snapshot load_entries must be a list.')
+    parsed_loads = []
+    for item in raw_loads:
+        if not isinstance(item, dict):
+            raise ValueError('Each load entry must be an object.')
+        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
+        assert obs_date is not None
+        aid = str(item.get('athlete_id', '')).strip()
+        if not ID_PATTERN.fullmatch(aid):
+            raise ValueError(f'Invalid athlete_id in load_entries: {aid!r}')
+        session_type = str(item.get('session_type', 'Training')).strip()
+        if session_type not in SESSION_TYPES:
+            raise ValueError(f'Invalid session_type in load_entries: {session_type!r}')
+        session_label = str(item.get('session_label', 'Main')).strip() or 'Main'
+        if not safe_label(session_label, 48):
+            raise ValueError(f'Invalid session_label in load_entries: {session_label!r}')
+        parsed_loads.append(LoadEntry(
+            obs_date=obs_date,
+            athlete_id=aid,
+            session_type=session_type,
+            session_label=session_label,
+            duration_min=_json_opt_float(item.get('duration_min'), 'duration_min', strict_gt=0.0),
+            rpe=_json_opt_float(item.get('rpe'), 'rpe', min_val=0.0, max_val=10.0),
+            srpe_au=_json_opt_float(item.get('srpe_au'), 'srpe_au', min_val=0.0),
+            total_distance_m=_json_opt_float(item.get('total_distance_m'), 'total_distance_m', min_val=0.0),
+            hsr_distance_m=_json_opt_float(item.get('hsr_distance_m'), 'hsr_distance_m', min_val=0.0),
+            sprint_distance_m=_json_opt_float(item.get('sprint_distance_m'), 'sprint_distance_m', min_val=0.0),
+            accelerations=_json_opt_int(item.get('accelerations'), 'accelerations'),
+            decelerations=_json_opt_int(item.get('decelerations'), 'decelerations'),
+            max_speed_kmh=_json_opt_float(item.get('max_speed_kmh'), 'max_speed_kmh', min_val=0.0),
+            notes=_safe_notes(str(item.get('notes', ''))),
+        ))
+    if parsed_loads:
+        w.add_load_entries(parsed_loads)
+
+    # Restore wellness entries
+    raw_wellness = raw.get('wellness_entries', [])
+    if not isinstance(raw_wellness, list):
+        raise ValueError('Snapshot wellness_entries must be a list.')
+    for item in raw_wellness:
+        if not isinstance(item, dict):
+            raise ValueError('Each wellness entry must be an object.')
+        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
+        assert obs_date is not None
+        aid = str(item.get('athlete_id', '')).strip()
+        if not ID_PATTERN.fullmatch(aid):
+            raise ValueError(f'Invalid athlete_id in wellness_entries: {aid!r}')
+        entry = WellnessEntry(
+            obs_date=obs_date,
+            athlete_id=aid,
+            sleep_quality=_json_opt_float(item.get('sleep_quality'), 'sleep_quality', min_val=1.0, max_val=5.0),
+            fatigue=_json_opt_float(item.get('fatigue'), 'fatigue', min_val=1.0, max_val=5.0),
+            soreness=_json_opt_float(item.get('soreness'), 'soreness', min_val=1.0, max_val=5.0),
+            stress=_json_opt_float(item.get('stress'), 'stress', min_val=1.0, max_val=5.0),
+            mood=_json_opt_float(item.get('mood'), 'mood', min_val=1.0, max_val=5.0),
+            sleep_hours=_json_opt_float(item.get('sleep_hours'), 'sleep_hours', min_val=0.0, max_val=24.0),
+            readiness_1_10=_json_opt_float(item.get('readiness_1_10'), 'readiness_1_10', min_val=1.0, max_val=10.0),
+            notes=_safe_notes(str(item.get('notes', ''))),
+        )
+        if entry.key in w.wellness_entries:
+            raise ValueError('Duplicate wellness entry in snapshot.')
+        w.wellness_entries[entry.key] = entry
+
+    # Restore availability entries
+    raw_avail = raw.get('availability_entries', [])
+    if not isinstance(raw_avail, list):
+        raise ValueError('Snapshot availability_entries must be a list.')
+    for item in raw_avail:
+        if not isinstance(item, dict):
+            raise ValueError('Each availability entry must be an object.')
+        obs_date = _parse_iso_date(str(item.get('obs_date', '')), 'obs_date', required=True)
+        assert obs_date is not None
+        aid = str(item.get('athlete_id', '')).strip()
+        if not ID_PATTERN.fullmatch(aid):
+            raise ValueError(f'Invalid athlete_id in availability_entries: {aid!r}')
+        status = str(item.get('status', '')).strip()
+        if status not in AVAILABILITY_STATUSES:
+            raise ValueError(f'Invalid availability status in snapshot: {status!r}')
+        entry = AvailabilityEntry(obs_date, aid, status, _safe_notes(str(item.get('notes', ''))))
+        if entry.key in w.availability_entries:
+            raise ValueError('Duplicate availability entry in snapshot.')
+        w.availability_entries[entry.key] = entry
+
+    # Restore injury episodes
+    raw_injuries = raw.get('injury_episodes', [])
+    if not isinstance(raw_injuries, list):
+        raise ValueError('Snapshot injury_episodes must be a list.')
+    for item in raw_injuries:
+        if not isinstance(item, dict):
+            raise ValueError('Each injury episode must be an object.')
+        eid = str(item.get('episode_id', '')).strip()
+        if not ID_PATTERN.fullmatch(eid):
+            raise ValueError(f'Invalid episode_id in snapshot: {eid!r}')
+        aid = str(item.get('athlete_id', '')).strip()
+        if not ID_PATTERN.fullmatch(aid):
+            raise ValueError(f'Invalid athlete_id in injury_episodes: {aid!r}')
+        onset = _parse_iso_date(str(item.get('onset_date', '')), 'onset_date', required=True)
+        rtt = _parse_iso_date(str(item['rtt_date']), 'rtt_date') if item.get('rtt_date') else None
+        rtp = _parse_iso_date(str(item['rtp_date']), 'rtp_date') if item.get('rtp_date') else None
+        assert onset is not None
+        if (rtt and rtt < onset) or (rtp and rtp < onset) or (rtt and rtp and rtp < rtt):
+            raise ValueError(f'Invalid injury episode date order for {eid}.')
+        cleared = item.get('clinical_clearance_noted', False)
+        if not isinstance(cleared, bool):
+            raise ValueError(f'clinical_clearance_noted must be boolean for {eid}.')
+        if eid in w.injury_episodes:
+            raise ValueError(f'Duplicate injury episode_id in snapshot: {eid!r}')
+        w.injury_episodes[eid] = InjuryEpisode(
+            episode_id=eid, athlete_id=aid, onset_date=onset, rtt_date=rtt, rtp_date=rtp,
+            body_region=_opt_safe_label(str(item.get('body_region', 'Other')), 'body_region', 64) or 'Other',
+            side=_opt_safe_label(str(item.get('side', 'Central/NA')), 'side', 32) or 'Central/NA',
+            mechanism=_opt_safe_label(str(item.get('mechanism', 'Unknown')), 'mechanism', 32) or 'Unknown',
+            context=_opt_safe_label(str(item.get('context', 'Training')), 'context', 32) or 'Training',
+            clinical_clearance_noted=cleared,
+            notes=_safe_notes(str(item.get('notes', ''))),
+        )
 
     # Restore confirmed protocols (only when documented)
     raw_confirmed = raw.get('confirmed', [])

@@ -1,11 +1,18 @@
 """Test definitions, athlete metadata and workspace settings; nothing is persisted."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 import math
 import re
 
 CATEGORIES = ('Strength', 'Power', 'Speed', 'Agility', 'Endurance', 'Mobility & Flexibility', 'Anthropometry')
 DIRECTIONS = ('higher', 'lower', 'neutral')
+SQUAD_TIERS = ('Academy', 'Elite')
+SESSION_TYPES = ('Training', 'Match', 'Gym/S&C', 'Rehab', 'Recovery')
+AVAILABILITY_STATUSES = ('Available', 'Modified', 'Unavailable - Injury', 'Unavailable - Illness/Other')
+BODY_REGIONS = ('Head/Neck', 'Shoulder', 'Upper Limb', 'Trunk/Core', 'Hip/Groin',
+                'Quadriceps', 'Hamstring', 'Knee', 'Calf', 'Ankle/Foot', 'Other')
+INJURY_SIDES = ('Left', 'Right', 'Bilateral', 'Central/NA')
+INJURY_MECHANISMS = ('Non-Contact', 'Contact', 'Overuse', 'Unknown')
 ID_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,47}', re.ASCII)
 
 
@@ -54,6 +61,54 @@ class TestDefinition:
 
 
 @dataclass(frozen=True)
+class Squad:
+    squad_id: str
+    name: str
+    tier: str
+    sport: str = ''
+    pathway_order: int = 0
+
+
+@dataclass(frozen=True)
+class TestingWindow:
+    window_id: str
+    name: str
+    start_date: date
+    end_date: date
+    notes: str = ''
+
+
+@dataclass(frozen=True)
+class TestBattery:
+    battery_id: str
+    name: str
+    squad_id: str = ''
+    sport: str = ''
+    tests: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class BilateralPair:
+    pair_id: str
+    label: str
+    left_test: str
+    right_test: str
+    unit: str
+    review_threshold_pct: float = 15.0
+
+
+@dataclass(frozen=True)
+class LoadThresholds:
+    acwr_high: float = 1.50
+    acwr_elevated: float = 1.30
+    acwr_low: float = 0.80
+    wow_ramp_pct: float = 20.0
+    monotony_high: float = 2.0
+    wellness_z_drop: float = -1.5
+    growth_spurt_cm_yr: float = 7.5
+
+
+@dataclass(frozen=True)
 class Athlete:
     athlete_id: str
     name: str = ''
@@ -65,6 +120,11 @@ class Athlete:
     height_cm: float | None = None
     body_mass_kg: float | None = None
     notes: str = ''
+    squad_id: str = ''
+    sitting_height_cm: float | None = None
+    anthro_measured_date: date | None = None
+    father_height_cm: float | None = None
+    mother_height_cm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -75,16 +135,20 @@ class Preferences:
     teams: tuple[str, ...] = ()
     minimum_cohort: int = 4
     decimals: int = 2
+    load_thresholds: LoadThresholds = field(default_factory=LoadThresholds)
 
 
 def starter_catalog() -> dict[tuple[str, str], TestDefinition]:
     """Definition templates only. No protocol or normative data is assumed."""
     groups = {
         'Strength': [('Isometric Strength', 'N', 'higher'), ('Peak Force', 'N', 'higher'),
-                     ('Relative Strength', 'N/kg', 'higher'), ('1RM', 'kg', 'higher'), ('Estimated 1RM', 'kg', 'higher')],
+                     ('Relative Strength', 'N/kg', 'higher'), ('1RM', 'kg', 'higher'), ('Estimated 1RM', 'kg', 'higher'),
+                     ('NordBord Hamstring Left', 'N', 'higher'), ('NordBord Hamstring Right', 'N', 'higher'),
+                     ('Adductor Squeeze Left', 'N', 'higher'), ('Adductor Squeeze Right', 'N', 'higher')],
         'Power': [('Countermovement Jump', 'cm', 'higher'), ('Squat Jump', 'cm', 'higher'),
                   ('Broad Jump', 'cm', 'higher'), ('Jump Height', 'cm', 'higher'), ('Peak Power', 'W', 'higher'),
-                  ('Relative Power', 'W/kg', 'higher'), ('Reactive Strength Index', 'm/s', 'higher')],
+                  ('Relative Power', 'W/kg', 'higher'), ('Reactive Strength Index', 'm/s', 'higher'),
+                  ('Single-Leg CMJ Left', 'cm', 'higher'), ('Single-Leg CMJ Right', 'cm', 'higher')],
         'Speed': [(name, 's', 'lower') for name in ('5 m Sprint', '10 m Sprint', '20 m Sprint', '30 m Sprint', 'Flying Sprint')],
         'Agility': [(name, 's', 'lower') for name in ('T-test', 'Illinois Agility', '505 Test')],
         'Endurance': [('Yo-Yo Intermittent Recovery Test', 'm', 'higher'), ('Beep Test', 'shuttle', 'higher'),
@@ -92,8 +156,8 @@ def starter_catalog() -> dict[tuple[str, str], TestDefinition]:
         'Mobility & Flexibility': [('Sit and Reach', 'cm', 'neutral'), ('Shoulder Mobility', 'deg', 'neutral'),
                                    ('Hip Mobility', 'deg', 'neutral'), ('Ankle Dorsiflexion', 'deg', 'neutral'),
                                    ('Range of Motion', 'deg', 'neutral')],
-        'Anthropometry': [('Body Mass', 'kg', 'neutral'), ('Height', 'cm', 'neutral'), ('BMI', 'kg/m²', 'neutral'),
-                          ('Body Composition', '%', 'neutral')],
+        'Anthropometry': [('Body Mass', 'kg', 'neutral'), ('Height', 'cm', 'neutral'), ('Sitting Height', 'cm', 'neutral'),
+                          ('BMI', 'kg/m²', 'neutral'), ('Body Composition', '%', 'neutral')],
     }
     result = {}
     for category, tests in groups.items():
