@@ -5,4 +5,5 @@ __pycache__/
 .streamlit/secrets.toml
 /browser-artifacts/
 /local_data/
+/data/workspaces/
 *.log
