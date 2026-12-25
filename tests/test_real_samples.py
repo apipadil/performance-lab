@@ -1,10 +1,13 @@
 import io
 import json
+import re
 import sys
 import urllib.request
 import zipfile
 from datetime import date
 from pathlib import Path
+
+import pytest
 
 from core.samples import SAMPLES_DIR, load_real_sample_workspace, load_sample_provenance
 from core.workload import compute_wellness_zscores, compute_workload_series
@@ -253,3 +256,168 @@ def test_build_real_samples_etl_is_deterministic_and_excludes_zero_duration(tmp_
     assert w['mode'] == 'real_sample'
     assert [a['athlete_id'] for a in w['athletes'] if a['athlete_id'].startswith('SM-')] == ['SM-A01', 'SM-A02']
     assert all(a['dob'] is None for a in w['athletes'])
+
+
+def _import_etl():
+    scripts_dir = str(Path(__file__).resolve().parents[1] / 'scripts')
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import build_real_samples as etl
+    return etl
+
+
+def _write_mini_soccermon_zip(
+    zip_path: Path,
+    *,
+    session_payload: dict | str,
+    daily_load_rows: list[list[str]],
+    injury_rows: list[list[str]] | None = None,
+    illness_rows: list[list[str]] | None = None,
+) -> str:
+    player = 'TeamA-00000000-0000-0000-0000-000000000001'
+
+    def _csv_bytes(header: list[str], rows: list[list[str]]) -> bytes:
+        buf = io.StringIO()
+        buf.write(','.join(header) + '\n')
+        for row in rows:
+            buf.write(','.join(row) + '\n')
+        return buf.getvalue().encode('utf-8')
+
+    with zipfile.ZipFile(zip_path, 'w') as zf:
+        zf.writestr(
+            'subjective/training-load/session.json',
+            session_payload if isinstance(session_payload, str) else json.dumps(session_payload),
+        )
+        zf.writestr('subjective/training-load/daily_load.csv', _csv_bytes(['Date', player], daily_load_rows))
+        for name, first_col in (
+            ('fatigue', 'Fatigue Data'),
+            ('soreness', 'Soreness Data'),
+            ('sleep_quality', 'SleepQuality Data'),
+            ('stress', 'Date'),
+            ('mood', 'Mood Data'),
+            ('sleep_duration', 'SleepDurH Data'),
+            ('readiness', 'Readiness Data'),
+        ):
+            val = '8.0' if name == 'sleep_duration' else ('8' if name == 'readiness' else '4')
+            zf.writestr(f'subjective/wellness/{name}.csv', _csv_bytes([first_col, player], [['27.07.2020', val]]))
+        zf.writestr(
+            'subjective/injury/injury.csv',
+            _csv_bytes(['player_name', 'type', 'timestamp'], injury_rows or []),
+        )
+        zf.writestr(
+            'subjective/illness/illness.csv',
+            _csv_bytes(['player_name', 'problems', 'timestamp'], illness_rows or []),
+        )
+    return player
+
+
+def test_build_real_samples_catches_nan_and_empty_session_discrepancies(tmp_path):
+    etl = _import_etl()
+    player = 'TeamA-00000000-0000-0000-0000-000000000001'
+    zip_path = tmp_path / 'subjective_nan_gap.zip'
+    _write_mini_soccermon_zip(
+        zip_path,
+        session_payload=(
+            '{"' + player + '": ['
+            '{"date": "27.07.2020", "duration": 60, "rpe": 5, "srpe": NaN}'
+            ']}'
+        ),
+        daily_load_rows=[
+            ['27.07.2020', '300.0'],  # NaN session must NOT poison raw_sum and hide this 300 AU discrepancy
+            ['28.07.2020', '420.0'],  # zero session.json entries with non-zero daily_load.csv
+            ['29.07.2020', '0.0'],    # normal rest day -> NOT a discrepancy
+        ],
+    )
+    _, prov_path = etl.build_sample_artifacts(
+        soccermon_zip=zip_path,
+        output_dir=tmp_path / 'out',
+        team='TeamA',
+        start_date=date(2020, 7, 27),
+        end_date=date(2020, 7, 29),
+        max_players=1,
+    )
+    prov = json.loads(prov_path.read_text(encoding='utf-8'))
+    assert prov['counts']['load_entries'] == 0
+    assert prov['counts']['excluded_zero_or_invalid_sessions'] == 1
+    assert prov['counts']['session_vs_daily_load_discrepancies'] == 2
+
+
+def test_build_real_samples_cleans_temp_dir_on_download_failure(monkeypatch, tmp_path):
+    etl = _import_etl()
+    captured: list[Path] = []
+
+    def _fail_download(dest_path: Path, url: str = etl.SOCCERMON_ZIP_URL) -> Path:
+        captured.append(dest_path.parent)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_bytes(b'partial')
+        raise RuntimeError('simulated download failure')
+
+    monkeypatch.setattr(etl, '_download_soccermon_zip', _fail_download)
+    with pytest.raises(RuntimeError, match='simulated download failure'):
+        etl.main(['--output-dir', str(tmp_path / 'out')])
+    assert len(captured) == 1
+    assert not captured[0].exists()
+
+
+@pytest.mark.parametrize(
+    ('session_payload', 'injury_rows', 'illness_rows', 'expected_fragments'),
+    [
+        (
+            {'TeamA-00000000-0000-0000-0000-000000000001': []},
+            [['TeamA-00000000-0000-0000-0000-000000000001', '', '27.07.2020']],
+            None,
+            ('injury.csv', 'row 2', 'empty JSON value'),
+        ),
+        (
+            {'TeamA-00000000-0000-0000-0000-000000000001': []},
+            [['TeamA-00000000-0000-0000-0000-000000000001', '"{not-json}"', '27.07.2020']],
+            None,
+            ('injury.csv', 'row 2', 'malformed JSON'),
+        ),
+        (
+            {'TeamA-00000000-0000-0000-0000-000000000001': []},
+            None,
+            [['TeamA-00000000-0000-0000-0000-000000000001', '"{""fever"":true}"', '27.07.2020']],
+            ('illness.csv', 'row 2', 'expected JSON list'),
+        ),
+        (
+            {'TeamA-00000000-0000-0000-0000-000000000001': [{'date': '99.99.2020', 'duration': 60, 'rpe': 5, 'srpe': 300}]},
+            None,
+            None,
+            ('session.json', 'TeamA-00000000-0000-0000-0000-000000000001', 'invalid date'),
+        ),
+    ],
+)
+def test_build_real_samples_reports_contextual_error_on_malformed_inputs(
+    tmp_path, session_payload, injury_rows, illness_rows, expected_fragments
+):
+    etl = _import_etl()
+    zip_path = tmp_path / 'malformed.zip'
+    _write_mini_soccermon_zip(
+        zip_path,
+        session_payload=session_payload,
+        daily_load_rows=[['27.07.2020', '0.0']],
+        injury_rows=injury_rows,
+        illness_rows=illness_rows,
+    )
+    with pytest.raises(ValueError) as exc_info:
+        etl.build_sample_artifacts(
+            soccermon_zip=zip_path,
+            output_dir=tmp_path / 'out',
+            team='TeamA',
+            start_date=date(2020, 7, 27),
+            end_date=date(2020, 7, 27),
+            max_players=1,
+        )
+    message = str(exc_info.value)
+    for fragment in expected_fragments:
+        assert fragment in message
+
+
+def test_real_sample_workspace_contains_no_raw_soccermon_uuids():
+    uuid_re = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.IGNORECASE)
+    for path in (SAMPLES_DIR / 'real_sample_workspace.json', SAMPLES_DIR / 'PROVENANCE.json'):
+        text = path.read_text(encoding='utf-8')
+        assert 'TeamA-' not in text
+        assert 'TeamB-' not in text
+        assert uuid_re.findall(text) == []

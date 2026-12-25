@@ -92,8 +92,48 @@ _SOCCERMON_BODY_MAP: dict[str, tuple[str, str]] = {
 }
 
 
-def _parse_dmy(raw: str) -> date:
-    return datetime.strptime(raw.strip(), '%d.%m.%Y').date()
+def _parse_dmy(raw: str, *, context: str = '') -> date:
+    text = (raw or '').strip()
+    if not text:
+        prefix = f'{context}: ' if context else ''
+        raise ValueError(f'{prefix}missing date value (expected DD.MM.YYYY).')
+    try:
+        return datetime.strptime(text, '%d.%m.%Y').date()
+    except ValueError as error:
+        prefix = f'{context}: ' if context else ''
+        raise ValueError(f'{prefix}invalid date {raw!r} (expected DD.MM.YYYY).') from error
+
+
+def _parse_json_cell(
+    raw: str | None,
+    *,
+    member: str,
+    row_num: int,
+    player: str,
+    column: str,
+    obs_date: date,
+    expected_type: type,
+) -> Any:
+    ctx = f'{member} row {row_num} player {player!r} date {obs_date.isoformat()} column {column!r}'
+    if raw is None or not raw.strip():
+        raise ValueError(f'{ctx}: empty JSON value.')
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise ValueError(f'{ctx}: malformed JSON ({error.msg}).') from error
+    if not isinstance(parsed, expected_type):
+        raise ValueError(f'{ctx}: expected JSON {expected_type.__name__}, got {type(parsed).__name__}.')
+    return parsed
+
+
+def _parse_session_float(raw: Any, *, field: str, player: str, idx: int, obs_date: date) -> float:
+    ctx = f'subjective/training-load/session.json player {player!r} entry #{idx} date {obs_date.isoformat()} field {field!r}'
+    if isinstance(raw, bool):
+        raise ValueError(f'{ctx}: boolean is not a valid number.')
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f'{ctx}: invalid numeric value {raw!r}.') from error
 
 
 def _sanitize_note(text: str, max_len: int = 500) -> str:
@@ -135,17 +175,23 @@ def _read_wide_csv(zf: zipfile.ZipFile, member: str) -> tuple[list[str], dict[tu
         raise ValueError(f'Empty CSV inside SoccerMon archive: {member}')
     players = [col.strip() for col in rows[0][1:]]
     values: dict[tuple[str, date], float] = {}
-    for row in rows[1:]:
+    for row_num, row in enumerate(rows[1:], start=2):
         if not row or not row[0].strip():
             continue
-        obs_date = _parse_dmy(row[0])
+        obs_date = _parse_dmy(row[0], context=f'{member} row {row_num}')
         for idx, player in enumerate(players, start=1):
             if idx >= len(row):
                 continue
             cell = row[idx].strip()
             if not cell:
                 continue
-            val = float(cell)
+            try:
+                val = float(cell)
+            except ValueError as error:
+                raise ValueError(
+                    f'{member} row {row_num} player {player!r} date {obs_date.isoformat()}: '
+                    f'invalid numeric value {cell!r}.'
+                ) from error
             if math.isfinite(val):
                 values[(player, obs_date)] = val
     return players, values
@@ -166,9 +212,14 @@ def _ingest_soccermon(
         raise ValueError('max_players must be positive.')
 
     with zipfile.ZipFile(zip_path, 'r') as zf:
-        session_raw: dict[str, list[dict[str, Any]]] = json.loads(
-            zf.read('subjective/training-load/session.json').decode('utf-8')
-        )
+        session_member = 'subjective/training-load/session.json'
+        try:
+            session_raw = json.loads(zf.read(session_member).decode('utf-8'))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(f'{session_member}: malformed UTF-8 JSON ({error}).') from error
+        if not isinstance(session_raw, dict):
+            raise ValueError(f'{session_member}: expected top-level JSON object, got {type(session_raw).__name__}.')
+
         dl_players, daily_load = _read_wide_csv(zf, 'subjective/training-load/daily_load.csv')
 
         wellness_maps: dict[str, dict[tuple[str, date], float]] = {}
@@ -176,10 +227,12 @@ def _ingest_soccermon(
             _, mp = _read_wide_csv(zf, member)
             wellness_maps[field_name] = mp
 
-        inj_text = zf.read('subjective/injury/injury.csv').decode('utf-8-sig')
+        inj_member = 'subjective/injury/injury.csv'
+        inj_text = zf.read(inj_member).decode('utf-8-sig')
         injury_rows = list(csv.DictReader(io.StringIO(inj_text, newline='')))
 
-        ill_text = zf.read('subjective/illness/illness.csv').decode('utf-8-sig')
+        ill_member = 'subjective/illness/illness.csv'
+        ill_text = zf.read(ill_member).decode('utf-8-sig')
         illness_rows = list(csv.DictReader(io.StringIO(ill_text, newline='')))
 
     # Empirically verify 1-5 subscale polarity against readiness (1-10) across the full archive.
@@ -191,14 +244,25 @@ def _ingest_soccermon(
         empirical_corr[sub] = _pearson_corr([sub_map[k] for k in shared], [readiness_map[k] for k in shared])
 
     # Index sessions inside window per (player, date).
-    sessions_in_window: dict[tuple[str, date], list[dict[str, Any]]] = defaultdict(list)
+    sessions_in_window: dict[tuple[str, date], list[tuple[int, dict[str, Any]]]] = defaultdict(list)
     for pid, items in session_raw.items():
         if not pid.startswith(f'{team}-'):
             continue
-        for item in items:
-            obs_date = _parse_dmy(str(item['date']))
+        if not isinstance(items, list):
+            raise ValueError(f'{session_member} player {pid!r}: expected list of sessions, got {type(items).__name__}.')
+        for item_idx, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f'{session_member} player {pid!r} entry #{item_idx}: expected object, got {type(item).__name__}.'
+                )
+            if 'date' not in item:
+                raise ValueError(f'{session_member} player {pid!r} entry #{item_idx}: missing required field \'date\'.')
+            obs_date = _parse_dmy(
+                str(item['date']) if item['date'] is not None else '',
+                context=f'{session_member} player {pid!r} entry #{item_idx}',
+            )
             if start_date <= obs_date <= end_date:
-                sessions_in_window[(pid, obs_date)].append(item)
+                sessions_in_window[(pid, obs_date)].append((item_idx, item))
 
     team_players = sorted(p for p in dl_players if p.startswith(f'{team}-'))
     if not team_players:
@@ -264,18 +328,22 @@ def _ingest_soccermon(
         for offset in range(total_days):
             cur = start_date + timedelta(days=offset)
             day_sessions = sessions_in_window.get((raw_id, cur), [])
-            if not day_sessions:
-                continue
             raw_sum = 0.0
             kept_idx = 0
-            for item in day_sessions:
-                dur = float(item['duration'])
-                rpe = float(item['rpe'])
-                srpe = float(item['srpe'])
-                raw_sum += srpe
+            for item_idx, item in day_sessions:
+                for req_field in ('duration', 'rpe', 'srpe'):
+                    if req_field not in item:
+                        raise ValueError(
+                            f'{session_member} player {raw_id!r} entry #{item_idx} '
+                            f'date {cur.isoformat()}: missing required field {req_field!r}.'
+                        )
+                dur = _parse_session_float(item['duration'], field='duration', player=raw_id, idx=item_idx, obs_date=cur)
+                rpe = _parse_session_float(item['rpe'], field='rpe', player=raw_id, idx=item_idx, obs_date=cur)
+                srpe = _parse_session_float(item['srpe'], field='srpe', player=raw_id, idx=item_idx, obs_date=cur)
                 if not (math.isfinite(dur) and math.isfinite(rpe) and math.isfinite(srpe)):
                     excluded_invalid_sessions += 1
                     continue
+                raw_sum += srpe
                 if dur <= 0.0 or not (0.0 <= rpe <= 10.0) or srpe < 0.0:
                     excluded_invalid_sessions += 1
                     continue
@@ -327,16 +395,29 @@ def _ingest_soccermon(
     complaint_day_details: dict[tuple[str, date], list[str]] = defaultdict(list)
     raw_injury_rows_in_window = 0
 
-    for row in injury_rows:
-        raw_id = row['player_name'].strip()
+    for row_num, row in enumerate(injury_rows, start=2):
+        raw_id = (row.get('player_name') or '').strip()
+        if not raw_id:
+            raise ValueError(f'{inj_member} row {row_num}: missing player_name.')
         if raw_id not in id_map:
             continue
-        obs_date = _parse_dmy(row['timestamp'])
+        obs_date = _parse_dmy(
+            row.get('timestamp') or '',
+            context=f'{inj_member} row {row_num} player {raw_id!r}',
+        )
         if not (start_date <= obs_date <= end_date):
             continue
         raw_injury_rows_in_window += 1
         anon_id = id_map[raw_id]
-        parsed_types: dict[str, Any] = json.loads(row['type'])
+        parsed_types: dict[str, Any] = _parse_json_cell(
+            row.get('type'),
+            member=inj_member,
+            row_num=row_num,
+            player=raw_id,
+            column='type',
+            obs_date=obs_date,
+            expected_type=dict,
+        )
         for body_key, severity in sorted(parsed_types.items()):
             sev_str = str(severity).strip()
             entry_pair = (obs_date, sev_str)
@@ -379,16 +460,29 @@ def _ingest_soccermon(
     # Illness self-reports inside window.
     illness_day_details: dict[tuple[str, date], list[str]] = defaultdict(list)
     raw_illness_rows_in_window = 0
-    for row in illness_rows:
-        raw_id = row['player_name'].strip()
+    for row_num, row in enumerate(illness_rows, start=2):
+        raw_id = (row.get('player_name') or '').strip()
+        if not raw_id:
+            raise ValueError(f'{ill_member} row {row_num}: missing player_name.')
         if raw_id not in id_map:
             continue
-        obs_date = _parse_dmy(row['timestamp'])
+        obs_date = _parse_dmy(
+            row.get('timestamp') or '',
+            context=f'{ill_member} row {row_num} player {raw_id!r}',
+        )
         if not (start_date <= obs_date <= end_date):
             continue
         raw_illness_rows_in_window += 1
         anon_id = id_map[raw_id]
-        problems = json.loads(row['problems'])
+        problems = _parse_json_cell(
+            row.get('problems'),
+            member=ill_member,
+            row_num=row_num,
+            player=raw_id,
+            column='problems',
+            obs_date=obs_date,
+            expected_type=list,
+        )
         for prob in problems:
             text = str(prob).strip()
             if text and text not in illness_day_details[(anon_id, obs_date)]:
@@ -756,20 +850,21 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
-    zip_path = args.soccermon_zip
-    temp_download: Path | None = None
-    try:
-        if zip_path is None:
-            import tempfile
+    import contextlib
+    import tempfile
 
-            temp_dir = Path(tempfile.mkdtemp(prefix='soccermon_'))
-            temp_download = _download_soccermon_zip(temp_dir / 'subjective.zip')
-            zip_path = temp_download
+    args = _parse_args(argv)
+    if args.skillcorner_json is not None and not args.skillcorner_json.exists():
+        raise FileNotFoundError(f'SkillCorner JSON not found: {args.skillcorner_json}')
+
+    ctx = tempfile.TemporaryDirectory(prefix='soccermon_') if args.soccermon_zip is None else contextlib.nullcontext(None)
+    with ctx as temp_dir:
+        if args.soccermon_zip is None:
+            zip_path = _download_soccermon_zip(Path(temp_dir) / 'subjective.zip')
+        else:
+            zip_path = args.soccermon_zip
         if not zip_path.exists():
             raise FileNotFoundError(f'SoccerMon zip not found: {zip_path}')
-        if args.skillcorner_json is not None and not args.skillcorner_json.exists():
-            raise FileNotFoundError(f'SkillCorner JSON not found: {args.skillcorner_json}')
 
         ws_path, prov_path = build_sample_artifacts(
             soccermon_zip=zip_path,
@@ -781,10 +876,6 @@ def main(argv: list[str] | None = None) -> int:
             max_players=args.max_players,
             skillcorner_club=args.skillcorner_club,
         )
-    finally:
-        if temp_download is not None and temp_download.exists():
-            temp_download.unlink()
-            temp_download.parent.rmdir()
     print(f'Wrote {ws_path} ({ws_path.stat().st_size:,} bytes) and {prov_path}')
     return 0
 
