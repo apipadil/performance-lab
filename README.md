@@ -112,7 +112,7 @@ player_name,date,left_hamstring_n,right_hamstring_n,asymmetry_pct,cmj_cm
 ## Architecture & Dependencies
 
 - `app.py` — Grouped 11-page `st.navigation` (`Command`, `Analysis`, `Operations`, `System`), `create_default_workspace()` (SoccerMon/SkillCorner real sample default), preserved `create_workspace(demo: bool)`, mode badges, and contextual banners.
-- `core/` — Domain models & catalog (`catalog.py`, `data.py`), sport-science statistics (`statistics.py`), ACWR/wellness/asymmetry/availability (`workload.py`), PHV/%PAH/RAE/pathway (`academy.py`), SQLite engine (`storage.py`), and offline open-data loader (`samples.py`).
+- `core/` — Domain models & catalog (`catalog.py`, `data.py`), sport-science statistics (`statistics.py`), ACWR/wellness/asymmetry/availability (`workload.py`), PHV/%PAH/RAE/pathway (`academy.py`), vertical Countermovement Jump force-time kinetics & dual-plate asymmetry (`forceplate.py`), SQLite engine (`storage.py`), and offline open-data loader (`samples.py`).
 - `ui/` — Reusable controls & filters (`common.py`), Command/Analysis views (`analytics.py`, `workload.py`, `academy.py`), and Operations/System views (`operations.py`, `admin.py`).
 - `reports/` & `video_studio/` — Document/workbook exporters (`exporters.py`), 1-Page Player IDP, Squad Batch ZIP & FASE Lab bridge (`idp.py`), editorial H.264 MP4 renderer (`video.py`), and Blender 4.0 / Canva / Remotion Design Kit bridge (`blender_scene.py`, `design_bridge.py`). See [`docs/VIDEO_PIPELINE.md`](docs/VIDEO_PIPELINE.md).
 - `scripts/build_real_samples.py` — Offline CLI ETL builder for `data/samples/` (never invoked by the Streamlit runtime).
@@ -130,6 +130,6 @@ python -m pip check
 python -m pytest -q
 ```
 
-- Verified locally on Windows (Python 3.14.10) with **161 passing tests** across domain validation, statistics, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
+- Verified locally on Windows (Python 3.14.10) with **166 passing tests** across domain validation, statistics, force-plate CMJ kinetics & dual-plate asymmetry, SQLite storage, workload/ACWR, academy/maturation, IDP/FASE Lab exports, video/design kit generation, open-data sample ETL/provenance, UI views, and full `AppTest` navigation.
 - Optional Chromium end-to-end check against a running loopback server: `python tests/browser_qa.py`.
 - The bundled `sample.csv` and prototype files in `demo_exports/` are preserved untouched.
